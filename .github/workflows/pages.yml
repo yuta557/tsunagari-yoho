@@ -1,0 +1,74 @@
+name: Deploy site and refresh data
+
+# App files live in the tsunagari-yoho/ folder of this repository.
+# - Every push to main publishes that folder to GitHub Pages.
+# - When the connectivity data is missing, on manual runs, and every 3 months,
+#   it also extracts Japan from the Ookla open data and commits it.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 5 1,4,7,10 *"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  APP_DIR: tsunagari-yoho
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check whether data needs refreshing
+        id: need
+        run: |
+          if [ "${{ github.event_name }}" != "push" ] || ! ls "$APP_DIR"/data/tiles/*.json >/dev/null 2>&1; then
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-python@v5
+        if: steps.need.outputs.run == '1'
+        with:
+          python-version: "3.12"
+
+      - name: Extract Japan from Ookla open data
+        if: steps.need.outputs.run == '1'
+        continue-on-error: true
+        run: |
+          pip install pyarrow numpy pandas requests
+          python "$APP_DIR/scripts/extract_japan.py"
+
+      - name: Commit data
+        if: steps.need.outputs.run == '1'
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add "$APP_DIR/data"
+          git diff --cached --quiet || git commit -m "Update connectivity data"
+          git push
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: tsunagari-yoho
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
