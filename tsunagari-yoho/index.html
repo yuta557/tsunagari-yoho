@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>つながり予報</title>
+<meta name="description" content="移動中のオンライン会議が止まりそうな場所と時間を、地図とナビで知らせる試作アプリ">
+<meta name="theme-color" content="#15181d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<header>
+<h1>つながり予報</h1>
+<p>移動中の会議が「どこで・いつ」止まりそうかを、地図とナビで知らせる試作アプリです。</p>
+</header>
+
+<form class="bar" id="search">
+<div class="fld grow">出発地
+<div class="join"><input type="text" id="from" required><button type="button" class="ghost" id="here">現在地</button></div>
+</div>
+<div class="fld grow">目的地<input type="text" id="to" required></div>
+<div class="fld">出発時刻
+<div class="join"><input type="time" id="dep" step="300"><button type="button" class="ghost" id="nowBtn">今すぐ</button></div>
+</div>
+<button class="go" id="go" type="submit">ルートを調べる</button>
+</form>
+<p class="status" id="status" role="status">出発地と目的地を入れて「ルートを調べる」を押してください。</p>
+<div class="seg" id="routes"></div>
+<div class="actions" id="actions" hidden>
+<button type="button" class="go" id="navGo">ナビを始める</button>
+<button type="button" class="ghost" id="demoGo">デモ走行で試す</button>
+</div>
+
+<div class="main">
+<div>
+<div id="map" role="region" aria-label="地図"></div>
+<div class="legend">
+<span><i class="dot l-ok"></i>安定</span>
+<span><i class="dot l-warn"></i>不安定</span>
+<span><i class="dot l-bad"></i>止まりそう</span>
+<span><i class="dot l-na"></i>測定データなし</span>
+<label><input type="checkbox" id="showTiles">実測のマスを表示</label>
+<a class="gmap" id="gmap" href="https://www.google.com/maps" target="_blank" rel="noopener">Googleマップで道順を見る</a>
+</div>
+</div>
+<div class="side">
+<div class="verdict" id="verdict"><div class="big">ルートを調べると予報が出ます</div></div>
+<div><h2>会議と重なるところ</h2><ul class="list" id="conf"><li class="na">まだルートがありません</li></ul></div>
+<div><h2>対策の候補</h2><div class="sg" id="sug"><p class="tip">ルートを調べると、出発時刻やルートの変え方を提案します。</p></div></div>
+</div>
+</div>
+
+<section class="band">
+<h2>時間で見る</h2>
+<div class="axis" id="axis"></div>
+<div class="tl" id="tl"></div>
+</section>
+
+<section class="band">
+<h2>今日の予定</h2>
+<div class="grid2">
+<div class="fld">次の予定（到着しておきたい時刻）<input type="time" id="dl" step="300"></div>
+<div class="fld">トンネルの見方
+<select id="tunnelRule">
+<option value="std">標準（高速道路は不安定、一般道は止まりそう）</option>
+<option value="strict">厳しめ（すべて止まりそう）</option>
+<option value="off">気にしない</option>
+</select>
+</div>
+</div>
+<div class="rows" id="mts"></div>
+<button class="ghost" id="add" type="button" style="margin-top:12px">会議を追加</button>
+</section>
+
+<section class="band notes">
+<h2>データについて</h2>
+<ul>
+<li>地図：国土地理院の地理院タイル（淡色地図）。道順と所要時間：OSRM（© OpenStreetMap contributors）。渋滞は考えていない時間なので、実際より早めに出ます。</li>
+<li>場所の検索：Nominatim（OpenStreetMap）と国土地理院の住所検索。</li>
+<li>トンネルの位置：OpenStreetMapの道路データ（Overpass API）。トンネルの中と出入口は、実測ではなく仮の判断で色を付けています。高速道路のトンネルは対策済みが多いので「不安定」、一般道は「止まりそう」としています（上の設定で変えられます）。</li>
+<li id="ooklaNote">通信の実測：Speedtest® by Ookla® Global Fixed and Mobile Network Performance Maps（CC BY-NC-SA 4.0）。約610m四方のマスごとの平均で、通信会社をまとめた値です。</li>
+<li>「安定・不安定・止まりそう」の分け方は仮の基準です。遅延が100ミリ秒以上、または速度がWeb会議アプリの推奨（上り・下り約3Mbps）より低いマスを「不安定」以上にしています。</li>
+<li>ナビ中の操作は、運転していない人が行ってください。</li>
+</ul>
+</section>
+</div>
+
+<div id="navTop" hidden>
+<svg id="nvArrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l8 9h-5v11H9V11H4z" fill="currentColor"/></svg>
+<div class="nvMain"><b id="nvDist"></b><span id="nvTxt">現在地を調べています…</span></div>
+</div>
+<div id="navBot" hidden>
+<div class="nvRow"><span class="pill l-na" id="nvNow">—</span><span id="nvMeet"></span><span id="nvEta"></span></div>
+<p id="nvNext"></p>
+<div class="mrow" id="nvMrow"></div>
+<div class="strip" id="nvStrip"></div>
+<div class="ticks"><span>いま</span><span>10分後</span><span>20分後</span></div>
+<div class="altcard" id="nvAltCard" hidden><span id="nvAltTxt"></span><button type="button" class="go" id="nvSwitch">切り替える</button></div>
+<p class="toast" id="nvToast" hidden></p>
+<div class="nvBtns">
+<button type="button" class="ghost" id="nvEnd">終了</button>
+<button type="button" class="ghost" id="nvVoice" aria-pressed="false">音声 切</button>
+<button type="button" class="ghost" id="nvCenter">現在地へ</button>
+<button type="button" class="ghost" id="nvAlt">ルートを選び直す</button>
+<button type="button" class="ghost" id="nvSpeed" hidden>12倍速</button>
+</div>
+</div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

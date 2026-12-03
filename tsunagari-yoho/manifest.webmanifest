@@ -1,0 +1,11 @@
+{
+  "name": "つながり予報",
+  "short_name": "つながり予報",
+  "description": "移動中のオンライン会議が止まりそうな場所と時間を、地図とナビで知らせる試作アプリ",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#15181d",
+  "lang": "ja",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}
