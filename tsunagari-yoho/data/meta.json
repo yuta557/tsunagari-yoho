@@ -1,1 +1,9 @@
-{"quarter":null}
+{
+ "quarter": "2026-07-01",
+ "tiles": 46419,
+ "shards": 612,
+ "zoom": 16,
+ "shard_shift": 6,
+ "generated": "2026-12-03",
+ "source": "Speedtest by Ookla Global Fixed and Mobile Network Performance Maps (CC BY-NC-SA 4.0)"
+}
