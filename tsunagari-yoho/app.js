@@ -752,15 +752,20 @@ const canAvoid=m=>cands.some(p=>weakOf(p,m).t<.02);
 const ms=st.meetings.filter(m=>m.e>cur.dep&&m.s<cur.arr).sort((x,y)=>x.s-y.s);
 const mstat=new Map(ms.map(m=>{const c=weakOf(cur,m);return[m,Object.assign(c,{l:c.b>.02?'bad':c.w>.02?'warn':'ok',avoid:canAvoid(m)})]}));
 // 会議を1件ずつなら安定させられても、全部を同時に安定させる道と出発時刻があるとは限らない
+// 弱い区間を時間順にまとめる（となりあう区間はひとつに）。会議の行とタイムラインで使う
+const runsOf=list=>{const r=[];for(const e of list.filter(e=>e.l==='warn'||e.l==='bad').sort((x,y)=>x.a-y.a)){const q=r[r.length-1];if(q&&e.a-q.b<.5){q.b=Math.max(q.b,e.b);if(e.l==='bad')q.l='bad'}else r.push({a:e.a,b:e.b,l:e.l})}return r};
+const confRuns=m=>runsOf(cur.conf.filter(c=>c.mt===m).map(c=>({a:c.a,b:c.b,l:c.ev.l}))),tspan=r=>{const t1=fmt(r.a),t2=fmt(r.b);return t1===t2?t1+'ごろ':t1+'–'+t2};
 const allOk=cands.some(p=>ms.every(m=>weakOf(p,m).t<.02)),weakN=ms.filter(m=>mstat.get(m).l!=='ok').length;
 {const top=[...groups].sort((x,y)=>(y.bad?1:0)-(x.bad?1:0)||prk(y.mt)-prk(x.mt)||(y.b-y.a)-(x.b-x.a))[0];
 const warnIc='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 2.6 19.4a1 1 0 0 0 .87 1.5h17.06a1 1 0 0 0 .87-1.5z" fill="currentColor"/><path d="M12 9.5v5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.3" fill="#fff"/></svg>';
 const chipOf=x=>x.l==='ok'?'<span class="chip ok">安定</span>':`<span class="chip ${x.l}">${warnIc}${x.l==='bad'?`止まりそう ${durTxt(x.b)}`:`不安定 ${durTxt(x.w)}`}</span>`;
-$('#ovHead').innerHTML=ms.length?(weakN&&ms.length>1&&!allOk?`<p class="mtnote">${warnIc}<span>移動中の会議${ms.length}件を全部安定させるルートと出発時刻は、見つかりませんでした。</span></p>`:'')+ms.map(m=>{const x=mstat.get(m);return`<div class="mtrow ${x.l}"><b>${fmt(m.s)}–${fmt(m.e)}</b>${chipOf(x)}<span class="who">${esc(m.n)}${prTag(m)}</span>${x.l==='ok'?'':`<small>${x.avoid?(allOk||ms.length<2?'ルートか出発時刻を変えれば、この会議は安定します。':'この会議だけなら、ルートか出発時刻を変えれば安定します。'):'どのルートでも、出発を前後にずらしても避けられません。時間の変更を検討してください。'}</small>`}</div>`}).join(''):'<span class="chip na">移動中の会議はありません</span>';
+$('#ovHead').innerHTML=ms.length?(weakN&&ms.length>1&&!allOk?`<p class="mtnote">${warnIc}<span>移動中の会議${ms.length}件を全部安定させるルートと出発時刻は、見つかりませんでした。</span></p>`:'')+ms.map(m=>{const x=mstat.get(m);const rs=x.l==='ok'?[]:confRuns(m);return`<div class="mtrow ${x.l}${rs.length?' tap':''}"${rs.length?' role="button" tabindex="0" aria-expanded="false"':''}><b>${fmt(m.s)}–${fmt(m.e)}</b>${chipOf(x)}<span class="who">${esc(m.n)}${prTag(m)}</span>${rs.length?`<ul class="mtimes" hidden>${rs.map(r=>`<li class="${r.l}"><b>${tspan(r)}</b>${r.l==='bad'?'止まりそう':'不安定'}</li>`).join('')}</ul>`:''}${x.l==='ok'?'':`<small>${x.avoid?(allOk||ms.length<2?'ルートか出発時刻を変えれば、この会議は安定します。':'この会議だけなら、ルートか出発時刻を変えれば安定します。'):'どのルートでも、出発を前後にずらしても避けられません。時間の変更を検討してください。'}</small>`}</div>`}).join(''):'<span class="chip na">移動中の会議はありません</span>';
 hot=null;
 if(top){const lv=top.bad?'bad':'warn',c=[...top.items].filter(c=>!top.bad||c.ev.l==='bad').sort((x,y)=>(y.b-y.a)-(x.b-x.a))[0];
 hot={l:lv,ll:posAt(routes[sel],((c.a+c.b)/2-cur.dep)*60),html:`<span class="ci" style="color:${MC[lv]}">${warnIc}</span><span><b>${fmt(c.a)}ごろ</b>　${esc(top.mt.n)}の途中<br>この区間は通信が${top.bad?'止まりそう':'不安定'}です</span>`}}
 }
+$('#ovHead').onclick=e=>{const r=e.target.closest('.mtrow.tap');if(!r)return;const u=r.querySelector('.mtimes'),open=u.hidden;u.hidden=!open;r.setAttribute('aria-expanded',open)};
+$('#ovHead').onkeydown=e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches('.mtrow.tap')){e.preventDefault();e.target.click()}};
 $('#conf').innerHTML=groups.length?groups.map(g=>`<li class="${g.bad?'bad':'warn'}"><span class="t">${g.head}</span>　${esc(g.who)}<br>${g.what}${g.why?`（${esc(g.why)}）`:''}</li>`).join(''):'<li class="ok">重なっているところはありません</li>';
 // カレンダーに書き出す内容：移動の予定（出発〜到着）と、会議中に通信が弱くなりそうな時間のメモ
 if(window.TsCal){
@@ -853,8 +858,7 @@ tl+=`<div class="lab" title="${esc(mt.n)}">${esc(mt.n)}（${fmt(mt.s)}〜${fmt(m
 });
 $('#tl').innerHTML=tl;
 // 色の帯を押すと、その弱い区間の時間だけを出す（となりあう弱い区間はひとまとめ）
-const runsOf=list=>{const r=[];for(const e of list.filter(e=>e.l==='warn'||e.l==='bad').sort((x,y)=>x.a-y.a)){const q=r[r.length-1];if(q&&e.a-q.b<.5){q.b=Math.max(q.b,e.b);if(e.l==='bad')q.l='bad'}else r.push({a:e.a,b:e.b,l:e.l})}return r};
-const tlRows=[runsOf(cur.ev),...st.meetings.map(mt=>runsOf(cur.conf.filter(c=>c.mt===mt).map(c=>({a:c.a,b:c.b,l:c.ev.l}))))];
+const tlRows=[runsOf(cur.ev),...st.meetings.map(confRuns)];
 $('#tl').querySelectorAll('.track').forEach((t,k)=>{if((tlRows[k]||[]).length)t.classList.add('tap')});
 $('#tl').onclick=e=>{const box=$('#tl'),old=box.querySelector('.tltip');if(old)old.remove();
 const tr=e.target.closest('.track');if(!tr)return;
@@ -862,7 +866,7 @@ const k=[...box.querySelectorAll('.track')].indexOf(tr),rr=tr.getBoundingClientR
 let hit=null,bd=1e9;for(const r of tlRows[k]||[]){const d=m<r.a?r.a-m:m>r.b?m-r.b:0;if(d<bd){bd=d;hit=r}}
 if(!hit||bd>(b0-a0)*.04)return;
 const tip=document.createElement('div'),t1=fmt(hit.a),t2=fmt(hit.b);
-tip.className='tltip '+hit.l;tip.textContent=`${t1===t2?t1+'ごろ':t1+'–'+t2}　${hit.l==='bad'?'止まりそう':'不安定'}`;
+tip.className='tltip '+hit.l;tip.textContent=`${tspan(hit)}　${hit.l==='bad'?'止まりそう':'不安定'}`;
 box.appendChild(tip);
 const bw=box.clientWidth,cx=tr.offsetLeft+((Math.max(hit.a,a0)+Math.min(hit.b,b0))/2-a0)/(b0-a0)*tr.offsetWidth,w=tip.offsetWidth;
 tip.style.left=Math.min(bw-w,Math.max(0,cx-w/2))+'px';tip.style.top=(tr.offsetTop-tip.offsetHeight-6)+'px'};
