@@ -16,6 +16,11 @@ const today=()=>{const n=new Date();return`${n.getFullYear()}-${n.getMonth()+1}-
 const LV={ok:'安定',warn:'不安定',bad:'止まりそう',na:'測定データなし'};
 const MC={ok:'#2fb37f',warn:'#f2a516',bad:'#e8502f',na:'#9aa8ba',acc:'#1b74dc',ink:'#12305c'};
 const rname=i=>'ルート'+'ABCDEFGH'[i];
+// 所要時間の直し。道順サービス（OSRM）の時間は、一般道が速すぎ（信号や交差点をほとんど数えない）、高速道路が遅すぎる。
+// Googleマップの「渋滞なし」の時間と8本の道（宇治→奈良、宇治→神戸、品川→横浜、京都→大津、大阪→堺、名古屋→豊田、倉敷→藤沢など）でくらべ、
+// 「一般道は時速32kmを上限にする」「高速道路・自動車専用道路は時間を0.85倍にする」と、ずれが平均1割ほどに収まった（2026年12月4日に確認）。今の渋滞は入らない
+const GEN_CAP=32,EXP_F=.85;
+const isExpress=s=>/高速|自動車道/.test(s.name)||/^[EC]\d+[A-Z]?$/.test(s.ref)||(/バイパス|道路$|新道$|ハイウェイ/.test(s.name)&&!/^(国道|県道|府道|都道|道道|市道)/.test(s.name));
 // 電波の棒：安定は4本、不安定は3本、止まりそうは1本
 const bars=l=>`<span class="bars ${l}" aria-hidden="true">${[1,2,3,4].map(k=>`<i${k<=({ok:4,warn:3,bad:1}[l]||0)?' class="on"':''}></i>`).join('')}</span>`;
 
@@ -74,7 +79,8 @@ let ll=null;
 try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(q));
 if(r.ok){const j=await r.json();if(j.length)ll=[+j[0].lat,+j[0].lon]}}catch(e){}
 if(!ll){try{const r=await fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q='+encodeURIComponent(q));
-if(r.ok){const j=await r.json(),f=j.find(x=>x.properties&&x.properties.title===q)||j[0];if(f)ll=[f.geometry.coordinates[1],f.geometry.coordinates[0]]}}catch(e){}}
+if(r.ok){const j=await r.json(),best=rankPlaces(q,j)[0],f=j[0];   // 候補と同じ並べ方で、いちばん合うもの（名前がぴったりの駅・市区町村・施設）を選ぶ
+if(best)ll=best.ll;else if(f&&f.geometry)ll=[f.geometry.coordinates[1],f.geometry.coordinates[0]]}}catch(e){}}
 if(!ll)throw new Error(`「${q}」が見つかりませんでした。駅名や住所で入れてみてください。`);
 return geoCache[q]=ll;
 }
@@ -217,6 +223,15 @@ steps.push({i:best,d:d[best],type:s.maneuver.type,mod,name:(s.name||'').split(';
 }
 let narrow=0;
 for(let i=1;i<t.length&&i<C.length;i++){const dd=d[i]-d[i-1],dt=t[i]-t[i-1];if(dt>0&&dd/dt*3.6<28)narrow+=dd}
+// 時間を直す：区間ごとに、高速道路なら0.85倍、一般道なら時速32kmを上限にして積み直す（名前のない区間は、直前の道と同じ種類とみなす）
+{const tc=[0];let si=0,carry=false;
+for(let i=1;i<C.length;i++){
+while(si<steps.length-1&&steps[si+1].d<=d[i-1]+1)si++;
+const s=steps[si]||{name:'',ref:''};let ex=isExpress(s);if(!(s.name||s.ref))ex=carry;else carry=ex;
+const dt=t[i]-t[i-1],dd=d[i]-d[i-1];
+tc.push(tc[i-1]+(dt<=0?0:ex?dt*EXP_F:Math.max(dt,dd/(GEN_CAP/3.6))));
+}
+for(let i=0;i<tc.length;i++){t[i]=tc[i];P[i].t=tc[i]}}
 const by=new Map(),D=d[d.length-1];
 steps.forEach((s,k)=>{const nm=s.name||(/^[A-Z]+\d+$/.test(s.ref)?s.ref:'');if(!nm)return;by.set(nm,(by.get(nm)||0)+(k<steps.length-1?steps[k+1].d:D)-s.d)});
 const roads=[...by].filter(r=>r[1]>=D*.08).sort((x,y)=>y[1]-x[1]).slice(0,2).map(r=>r[0]);
@@ -553,11 +568,16 @@ n.textContent=!routes.length?'その時刻に間に合う道の中から、通�
 :!st.dlSet?`まだ決めていないので、いちばん速い道の到着（${fmt(st.depart+Tfast/60)}）の少しあとにしてあります。変えられます。`
 :al<1?'余裕がないので、いちばん速い道だけを出します。'
 :`いちばん速い道より${al}分遅い道まで、候補にします${st.deadline-st.depart-Tfast/60>MAXEXTRA+.5?'（探すのは30分遅い道までです）':''}。`}
-// Googleマップには出発地と目的地だけでなく、選んでいる道の上の点も「通過点」として渡す（渡さないと、Googleが自分で選んだ別の道になる）。
-// 通過点の数はGoogle側の決まりで、スマホのブラウザは3か所、それ以外は9か所まで
-{const A=routes[sel],n=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)?3:9,wp=[];   // タッチ画面つきのパソコンは9か所でよいので、機種名で見分ける
-if(A&&A.D>2000)for(let k=1;k<=n;k++){const d=A.D*k/(n+1);let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll[0].toFixed(5)+','+A.P[i].ll[1].toFixed(5))}
-$('#gmap').href=`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from)}&destination=${encodeURIComponent(st.to)}&travelmode=driving`+(wp.length?'&waypoints='+encodeURIComponent(wp.join('|')):'');}
+// Googleマップには出発地と目的地だけでなく、選んでいる道の上の点も渡す（渡さないと、Googleが自分で選んだ別の道になる）。
+// パソコン：「立ち寄らずに通るだけの点」として9か所渡す。Googleマップで道を手で引っぱったときにできるリンクと同じ書き方（公式の説明には無い書き方）。
+//           立ち寄り先にならないので、Googleの出す所要時間が「この道をそのまま走った時間」になる
+// スマホ：Googleマップのアプリで開くことが多いので、公式の書き方のまま「立ち寄り先」として3か所（Google側の上限）渡す
+{const A=routes[sel],mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),n=mob?3:9,wp=[],enc=encodeURIComponent;
+if(A&&A.D>2000)for(let k=1;k<=n;k++){const d=A.D*k/(n+1);let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll)}
+const org=st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from,k=wp.length;
+$('#gmap').href=mob||!k
+?`https://www.google.com/maps/dir/?api=1&origin=${enc(org)}&destination=${enc(st.to)}&travelmode=driving`+(k?'&waypoints='+enc(wp.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|')):'')
+:`https://www.google.com/maps/dir/${enc(org)}/${enc(st.to)}/data=!4m${5*k+4}!4m${5*k+3}!1m${5*k}`+wp.map(p=>`!3m4!1m2!1d${p[1].toFixed(5)}!2d${p[0].toFixed(5)}!3s0x0:0x0`).join('')+'!1m0!3e0';}
 $('#mtSum').innerHTML=st.meetings.length?[...st.meetings].sort((a,b)=>a.s-b.s).map(m=>`<li><span class="t">${fmt(m.s)}–${fmt(m.e)}</span><span>${esc(m.n)}</span>${m.imp?'<em>重要</em>':''}</li>`).join(''):'<li class="none">会議は入っていません</li>';
 $('#actions').hidden=!routes.length;
 if(!routes.length||nav.on)return;
@@ -668,7 +688,10 @@ dest=b;estCache.clear();
 if(st.from!=='現在地')remember(st.from,a);remember(st.to,b);
 all=await Promise.all(rs.map(analyse));
 pickRoutes(null);
-map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{paddingTopLeft:[40,66],paddingBottomRight:[40,40]});
+{const bb=L.latLngBounds(routes[sel].P.map(p=>p.ll)),fo={paddingTopLeft:[40,66],paddingBottomRight:[40,40]};
+map.fitBounds(bb,fo);
+// 前の拡大・縮小の動きの途中だと、上の指示が効かないことがあるので、少しあとで確かめて合わせ直す
+setTimeout(()=>{if(id===gen&&!nav.on&&!map.getBounds().contains(bb))map.fitBounds(bb,Object.assign({animate:false},fo))},700)}
 render();
 go.disabled=false;
 const nb=all.length,hasRoads=!!(router&&await router.init()),kept=()=>userPicked||nav.on?routes[sel]:null;

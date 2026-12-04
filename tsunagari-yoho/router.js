@@ -4,6 +4,7 @@
 (function(root){
 'use strict';
 const F_LINK=8,F_ONEWAY=16,F_TUNNEL=32,F_MOTORROAD=128;
+const GEN_CAP=32,EXP_F=.85;
 const fast=e=>(e.f&7)===0||!!(e.f&F_MOTORROAD);   // 高速道路・自動車専用道路
 const RAD=Math.PI/180;
 const distM=(a,b)=>{const kx=Math.cos((a[0]+b[0])/2*RAD)*111320;return Math.hypot((b[1]-a[1])*kx,(b[0]-a[0])*110540)};
@@ -126,7 +127,8 @@ const slack=Math.max(...SB.map(c=>distM(c.ll,tgt)));
 const mult=c=>{let m=.25;for(const x of meet)if(c>=x.s&&c<x.e)m=Math.max(m,x.imp?30:10);return m};
 const wf=e=>(e.f&F_TUNNEL)&&rule!=='off'?((rule==='strict'||!fast(e))?1:.3):e.fb+e.fw*.3+e.fn*.2;
 // 道1本ぶんの [かかる秒, 重さ]。信号などの分として、高速道路以外は1本あたり5秒を足す
-const cost=(e,frac,el)=>{const t=e.len*frac/(e.spd/3.6)+((e.f&7)===0?0:5*frac);return[t,t+lam*t*wf(e)*mult(dep+(el+t/2)/60)]};
+// 所要時間は app.js と同じ直し方：一般道は時速32kmを上限に、高速道路・自動車専用道路は時間を0.85倍（Googleマップの「渋滞なし」の時間に合わせた値）
+const cost=(e,frac,el)=>{const t=(fast(e)?e.len*frac/(e.spd/3.6)*EXP_F:e.len*frac/(Math.min(e.spd,GEN_CAP)/3.6))+((e.f&7)===0?0:5*frac);return[t,t+lam*t*wf(e)*mult(dep+(el+t/2)/60)]};
 const L=new Map(),heap=new Heap();
 const relax=(u,g,el,prev,ref,src)=>{const l=L.get(u);if(l&&l.g<=g)return;L.set(u,{g,el,prev,ref,src,done:false});heap.push(g+Math.max(0,distM(nodeLL.get(u),tgt)-slack)/VM,u)};
 const goal=new Map(),addGoal=(n,o)=>{if(!goal.has(n))goal.set(n,[]);goal.get(n).push(o)};
