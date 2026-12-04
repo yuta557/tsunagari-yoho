@@ -853,14 +853,18 @@ const step=[10,15,20,30,60,120,180].find(x=>(b0-a0)/x<=6)||240;let ax='';
 for(let m=Math.ceil(a0/step)*step;m<=b0;m+=step)ax+=`<span style="left:${pc(m)}%">${fmt(m)}</span>`;
 $('#axis').innerHTML=ax;
 // 1本の帯：会議を上に並べ、その下に道の電波の色。細かすぎる切れ目は見やすくまとめる（櫛のようにならないように）
-const span=b0-a0,minW=span*.012,blocks=[];
+const span=b0-a0,blocks=[];
 for(const e of cur.ev){const q=blocks[blocks.length-1];if(q&&q.l===e.l&&e.a-q.b<.3)q.b=Math.max(q.b,e.b);else blocks.push({a:e.a,b:e.b,l:e.l})}
-// 弱い区間どうしのあいだの短い「安定」（1分未満）は、弱い方にまとめる
-for(let k=1;k<blocks.length-1;k++){const g=blocks[k],p=blocks[k-1],n=blocks[k+1];if(g.l==='ok'&&g.b-g.a<1&&p.l!=='ok'&&n.l!=='ok'&&p.l!=='na'&&n.l!=='na'){p.b=n.b;if(n.l==='bad')p.l='bad';blocks.splice(k,2);k--}}
-for(let k=1;k<blocks.length;k++){const p=blocks[k-1],q=blocks[k];if(q.l===p.l){p.b=q.b;blocks.splice(k,1);k--}}
+// 細かすぎる区間（帯の幅の2.5%未満）をまとめる。短い「安定」「データなし」のすき間は、となりの悪い方に入れる。
+// 短い弱い区間は、となりも弱いときだけまとめ、ひとつだけのときは消さずに太さだけ足して描く（危ない所を消さない）
+const SEV={ok:0,na:1,warn:2,bad:3},thr=span*.025,W=x=>x.b-x.a;
+for(;;){let k=-1,d=thr;blocks.forEach((x,i)=>{if(W(x)<d&&blocks.length>1){const p=blocks[i-1],n=blocks[i+1];if(SEV[x.l]<2||(p&&SEV[p.l]>=2)||(n&&SEV[n.l]>=2)){d=W(x);k=i}}});if(k<0)break;
+const x=blocks[k],p=blocks[k-1],n=blocks[k+1],t=!p?n:!n?p:(SEV[p.l]>SEV[n.l]||(SEV[p.l]===SEV[n.l]&&W(p)>=W(n)))?p:n;
+if(SEV[x.l]>SEV[t.l])t.l=x.l;t.a=Math.min(t.a,x.a);t.b=Math.max(t.b,x.b);blocks.splice(k,1);
+for(let i=1;i<blocks.length;i++)if(blocks[i].l===blocks[i-1].l){blocks[i-1].b=blocks[i].b;blocks.splice(i,1);i--}}
 const lanes=[];const mbars=[...st.meetings].sort((x,y)=>x.s-y.s).map(m=>{let L=lanes.findIndex(e=>e<=m.s);if(L<0){L=lanes.length;lanes.push(0)}lanes[L]=m.e;return{m,L}});
 let tl=`<div class="mlane" style="height:${Math.max(1,lanes.length)*14}px">${mbars.map(({m,L})=>`<button type="button" class="mbar${m.pr==='高'?' hi':m.pr==='低'?' lo':''}" style="left:${pc(m.s)}%;width:${(pc(m.e)-pc(m.s)).toFixed(2)}%;top:${L*14}px" data-mn="${st.meetings.indexOf(m)}" aria-label="${esc(m.n)} ${fmt(m.s)}から${fmt(m.e)}"></button>`).join('')}</div>`;
-tl+=`<div class="track rbar tap">${blocks.map(e=>{let a=e.a,b=e.b;if(b-a<minW&&e.l!=='ok'){const c=(a+b)/2;a=c-minW/2;b=c+minW/2}return`<div class="blk l-${e.l}" style="left:${pc(a)}%;width:${(pc(b)-pc(a)).toFixed(2)}%"></div>`}).join('')}</div>`;
+tl+=`<div class="track rbar tap">${blocks.map(e=>{let a=e.a,b=e.b;if(SEV[e.l]>=2&&b-a<thr){const c=(a+b)/2;a=c-thr/2;b=c+thr/2}return`<div class="blk l-${e.l}" style="left:${pc(a)}%;width:${(pc(b)-pc(a)).toFixed(2)}%"></div>`}).join('')}</div>`;
 const hasNa=blocks.some(e=>e.l==='na');
 $('#tl').innerHTML=tl;
 $('#tlLeg').innerHTML=`<span><i class="dot mt"></i>予定</span><span><i class="dot l-ok"></i>安定</span><span><i class="dot l-warn"></i>不安定</span><span><i class="dot l-bad"></i>止まりそう</span>${hasNa?'<span><i class="dot l-na"></i>データなし</span>':''}`;

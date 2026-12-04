@@ -97,7 +97,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 #mtSum{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
 #mtSum li{display:flex;flex-wrap:wrap;gap:0 8px;align-items:baseline}
 #mtSum .t{flex:none;font-weight:700;font-variant-numeric:tabular-nums;color:var(--acc)}
-#mtSum em{font-style:normal;font-size:12px;font-weight:700;color:var(--acc);border:1px solid currentColor;border-radius:999px;padding:0 7px;white-space:nowrap}
+#mtSum em:not(.pr){font-style:normal;font-size:12px;font-weight:700;color:var(--acc);border:1px solid currentColor;border-radius:999px;padding:0 7px;white-space:nowrap}
 #mtSum .none{color:var(--sub)}
 
 /* ---- map card ---- */
@@ -212,7 +212,7 @@ em.pr.p2{background:var(--acc);color:var(--on)}em.pr.p0{border-color:var(--line)
 .mbar.hi{background:var(--acc)}.mbar.lo{background:color-mix(in srgb,var(--acc) 30%,transparent)}
 .mbar::after{content:"";position:absolute;inset:-12px 0}
 .rbar{height:26px}
-.rbar .blk+.blk{box-shadow:inset 2px 0 0 var(--card)}
+.rbar .blk+.blk{box-shadow:inset 1px 0 0 var(--card)}
 .tlleg{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;font-size:13px;color:var(--sub)}
 .tlleg span{display:flex;align-items:center;gap:6px}
 .tlleg .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
