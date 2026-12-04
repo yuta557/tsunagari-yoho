@@ -14,33 +14,47 @@ const bearing=(a,b)=>Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0]
 const clockNow=()=>{const n=new Date();return n.getHours()*60+n.getMinutes()+n.getSeconds()/60};
 const today=()=>{const n=new Date();return`${n.getFullYear()}-${n.getMonth()+1}-${n.getDate()}`};
 const LV={ok:'安定',warn:'不安定',bad:'止まりそう',na:'測定データなし'};
-const MC={ok:'#0f8a7e',warn:'#c97c00',bad:'#d1233a',na:'#8b949e',acc:'#1d2bd8',ink:'#15181d'};
+const MC={ok:'#2fb37f',warn:'#f2a516',bad:'#e8502f',na:'#9aa8ba',acc:'#1b74dc',ink:'#12305c'};
 const rname=i=>'ルート'+'ABCDEFGH'[i];
+// 電波の棒：安定は4本、不安定は3本、止まりそうは1本
+const bars=l=>`<span class="bars ${l}" aria-hidden="true">${[1,2,3,4].map(k=>`<i${k<=({ok:4,warn:3,bad:1}[l]||0)?' class="on"':''}></i>`).join('')}</span>`;
 
 /* ---------- 保存しておく予定 ---------- */
 function defaults(){
 const now=Math.floor(clockNow());let dep=Math.ceil((now+5)/5)*5;
 if(dep>21*60||dep<5*60)dep=620;
-return{day:today(),from:'品川駅',to:'横浜駅',fromLL:null,depart:dep,deadline:dep+90,tunnel:'std',voice:false,allow:15,
+return{day:today(),from:'品川駅',to:'横浜駅',fromLL:null,depart:dep,deadline:dep+90,dlSet:false,tunnel:'std',voice:false,
 meetings:[{n:'A社との商談',s:dep+10,e:dep+40,imp:true},{n:'チームの確認',s:dep+45,e:dep+55,imp:false}]};
 }
 let st;
 try{st=JSON.parse(localStorage.getItem('tsunagari-nav-v1'))}catch(e){}
 if(!st||!Array.isArray(st.meetings))st=defaults();
-if(st.day!==today()){const d=defaults();Object.assign(st,{day:d.day,depart:d.depart,deadline:d.deadline,meetings:d.meetings})}
-if(st.allow==null)st.allow=15;
+if(st.day!==today()){const d=defaults();Object.assign(st,{day:d.day,depart:d.depart,deadline:d.deadline,dlSet:false,meetings:d.meetings})}
+delete st.allow;
 const save=()=>{try{localStorage.setItem('tsunagari-nav-v1',JSON.stringify(st))}catch(e){}};
 
-let routes=[],all=[],Tfast=0,sel=0,meta=null,gen=0,userPicked=false,dest=null;
+let routes=[],all=[],Tfast=0,sel=0,meta=null,gen=0,userPicked=false,dest=null,calOut=null,hot=null,hotMk=null;
 const shardCache={},shardWait={},geoCache={},estCache=new Map();
 let shardSet=null;
 const nav={on:false,sim:false,watch:null,timer:null,lock:null,i:0,tp:0,d:0,off:0,lastRe:0,lastAlt:0,follow:true,simT:0,speed:12,tick:0,alt:null,pos:null,show:null,brg:0,acc:0,busy:false,done:false,alerted:new Set(),spoken:new Set()};
 const clock=()=>nav.sim?st.depart+nav.simT/60:clockNow();
 
 /* ---------- 地図 ---------- */
-const map=L.map('map',{zoomControl:true,attributionControl:false}).setView([35.55,139.68],11);
-L.control.attribution({position:'topright',prefix:false}).addTo(map);
-L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',{maxZoom:19,maxNativeZoom:18,attribution:'<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a> / 道順 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+const map=L.map('map',{zoomControl:false,attributionControl:false}).setView([35.55,139.68],11);
+L.control.zoom({position:'bottomright'}).addTo(map);
+L.control.attribution({position:'bottomleft',prefix:false}).addTo(map);
+const GSI='<a href="https://maps.gsi.go.jp/development/ichiran.html">地理院タイル</a>',OSMC=' / 道順 © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const bases={std:L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png',{maxZoom:19,maxNativeZoom:18,attribution:GSI+OSMC}),
+photo:L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:19,maxNativeZoom:18,attribution:GSI+'（全国最新写真）'+OSMC})};
+function setBase(k){
+if(!bases[k])k='std';
+for(const b in bases)map.removeLayer(bases[b]);
+bases[k].addTo(map);st.base=k;
+$('#baseMap').setAttribute('aria-pressed',k==='std');$('#basePhoto').setAttribute('aria-pressed',k==='photo');
+}
+setBase(st.base);
+if(window.ResizeObserver)new ResizeObserver(()=>map.invalidateSize({pan:false})).observe($('#map'));
+map.on('zoomend',()=>placeCallout());
 const routeLayer=L.layerGroup().addTo(map),tileLayer=L.layerGroup(),mtLayer=L.layerGroup().addTo(map),carLayer=L.layerGroup().addTo(map);
 map.on('dragstart',()=>{if(nav.on)nav.follow=false});
 const status=(t,err)=>{const s=$('#status');s.textContent=t;s.className='status'+(err?' err':'')};
@@ -275,13 +289,18 @@ let b=0;ps.forEach((p,i)=>{if(clearlyBetter(p,ps[b]))b=i});          // routes �
 ps.forEach((p,i)=>{if(i<b&&!clearlyBetter(ps[b],p))b=i});
 return b;
 }
-// 出す候補を選ぶ。最速の道は必ず出す。ほかは「遅れてもよい時間」の中で速い順に見て、
+// 「何時までに着くか」（st.deadline）から、最速の道より何分遅い道まで候補にしてよいかを出す。探すのは最大30分遅い道まで。
+// 着きたい時刻をまだ入れていないあいだ（st.dlSet が偽）は、最速の道の到着の15分あと（5分きざみに切り上げ）を仮に入れておく
+const MAXEXTRA=30;
+const allowMin=()=>Tfast?Math.max(0,Math.min(MAXEXTRA,Math.round(st.deadline-st.depart-Tfast/60))):15;
+// 出す候補を選ぶ。最速の道は必ず出す。ほかは、着きたい時刻に間に合う道を速い順に見て、
 // それより速い道のどれよりも通信がはっきり良い道だけを残す（遅いのに通信が良くならない道は出さない）
 function pickRoutes(keep){
 if(!all.length){routes=[];sel=0;return}
 Tfast=Math.min(...all.map(A=>A.T));
-const fast=all.find(A=>A.T===Tfast);
-const cand=!st.allow?[]:all.filter(A=>A!==fast&&(A.T-Tfast)/60<=st.allow+.5).map(A=>planOf(A,st.depart)).sort((x,y)=>x.A.T-y.A.T);
+if(!st.dlSet)st.deadline=Math.ceil((st.depart+Tfast/60+15)/5)*5;
+const fast=all.find(A=>A.T===Tfast),al=allowMin();
+const cand=!al?[]:all.filter(A=>A!==fast&&(A.T-Tfast)/60<=al+.5).map(A=>planOf(A,st.depart)).sort((x,y)=>x.A.T-y.A.T);
 let top=planOf(fast,st.depart);const ok=[fast];
 for(const p of cand)if(clearlyBetter(p,top)){ok.push(p.A);top=p}
 while(ok.length>6)ok.splice(1,1);
@@ -325,9 +344,9 @@ if(id!==gen)return 0;
 status(`通信を重さに入れて道順を探しています（${k+1}/${LAMS.length}）…`);
 const p=await find(LAMS[k]);res.push(p);keepIf(p);
 }
-// 「遅れてもよい時間」をいっぱいまで使って、通信がいちばん良い道を探す：時間内に収まる中でいちばん強い重みを、二分探索で見つける
-if(st.allow>0){
-const lim=cap(st.allow);let hi=-1;
+// 着きたい時刻までの余裕をいっぱいまで使って、通信がいちばん良い道を探す：時間内に収まる中でいちばん強い重みを、二分探索で見つける
+if(allowMin()>0){
+const lim=cap(allowMin());let hi=-1;
 for(let k=1;k<LAMS.length;k++)if(res[k]&&res[k].T>lim){hi=k;break}
 if(hi>0){
 status('時間内で通信がいちばん良い道を探しています…');
@@ -395,7 +414,7 @@ const out=[];
 routes.forEach((_,i)=>[-20,-15,-10,-5,0,5,10,15].forEach(off=>{
 if(i===sel&&!off)return;
 const p=plan(i,st.depart+off);
-if(p.arr>st.deadline-5||p.score>=cur.score)return;
+if(p.arr>st.deadline+.5||p.score>=cur.score)return;
 out.push({off,p,cost:p.score+Math.abs(off)*.4+(p.arr-p.dep)*.15});
 }));
 out.sort((a,b)=>a.cost-b.cost);
@@ -411,17 +430,28 @@ return[a.ll[0]+(b.ll[0]-a.ll[0])*f,a.ll[1]+(b.ll[1]-a.ll[1])*f];
 
 /* ---------- 地図に描く ---------- */
 function drawMeetings(dep){
-mtLayer.clearLayers();
+mtLayer.clearLayers();hotMk=null;
 if(!routes.length)return;
 const A=routes[sel],arr=dep+A.T/60;
 st.meetings.forEach(mt=>[[mt.s,'開始'],[mt.e,'終了']].forEach(([m,w])=>{
 if(m<=dep||m>=arr)return;
 L.circleMarker(posAt(A,(m-dep)*60),{radius:8,color:'#fff',weight:3,fillColor:MC.acc,fillOpacity:1})
-.bindTooltip(`${fmt(m)} ${mt.n}${w}`,{permanent:mt.imp,direction:'top',offset:[0,-8],className:'tag'}).addTo(mtLayer);
+.bindTooltip(`${fmt(m)} ${mt.n}${w}`,{permanent:mt.imp,direction:'bottom',offset:[0,8],className:'tag'}).addTo(mtLayer);
 }));
-const s0=A.P[0].ll,s1=A.P[A.P.length-1].ll,end={radius:9,color:'#fff',weight:3,fillColor:MC.ink,fillOpacity:1};
-if(!nav.on)L.circleMarker(s0,end).bindTooltip(`${st.from} ${fmt(dep)}発`,{permanent:true,direction:'left',offset:[-8,0],className:'tag'}).addTo(mtLayer);
-L.circleMarker(s1,end).bindTooltip(`${st.to} ${fmt(arr)}着`,{permanent:true,direction:'right',offset:[8,0],className:'tag'}).addTo(mtLayer);
+const s0=A.P[0].ll,s1=A.P[A.P.length-1].ll;
+if(!nav.on)L.circleMarker(s0,{radius:8,color:MC.acc,weight:5,fillColor:'#fff',fillOpacity:1}).bindTooltip(`${st.from} ${fmt(dep)}発`,{permanent:true,direction:'left',offset:[-10,0],className:'tag'}).addTo(mtLayer);
+L.marker(s1,{keyboard:false,icon:L.divIcon({className:'',iconSize:[30,34],iconAnchor:[6,31],html:`<svg class="flagpin" viewBox="0 0 30 34" width="30" height="34"><path d="M6 4v27" stroke="${MC.ink}" stroke-width="3" stroke-linecap="round"/><path d="M7.5 4.5h18l-5 6 5 6h-18z" fill="${MC.acc}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><circle cx="6" cy="31" r="2.6" fill="${MC.ink}" stroke="#fff" stroke-width="1.2"/></svg>`})})
+.bindTooltip(`${st.to} ${fmt(arr)}着`,{permanent:true,direction:'right',offset:[22,-18],className:'tag'}).addTo(mtLayer);
+if(!nav.on&&hot){hotMk=L.circleMarker(hot.ll,{radius:7,color:'#fff',weight:3,fillColor:MC[hot.l],fillOpacity:1,interactive:false}).addTo(mtLayer);placeCallout()}
+}
+// 地図の吹き出し：ほかの札（出発・到着・会議の開始と終了）と重ならない向きを、上・下・右・左の順に探す
+function placeCallout(){
+if(!hotMk||!hot||nav.on)return;
+const put=(d,o)=>{hotMk.unbindTooltip();hotMk.bindTooltip(hot.html,{permanent:true,direction:d,offset:o,className:'callout '+hot.l})};
+const clash=()=>{const tp=hotMk.getTooltip(),el=tp&&tp.getElement();if(!el)return false;const r=el.getBoundingClientRect();
+return[...document.querySelectorAll('#map .leaflet-tooltip.tag')].some(t=>{const q=t.getBoundingClientRect();return q.width>0&&!(q.right<r.left-2||q.left>r.right+2||q.bottom<r.top-2||q.top>r.bottom+2)})};
+for(const [d,o] of [['top',[0,-10]],['bottom',[0,10]],['right',[12,0]],['left',[-12,0]]]){put(d,o);if(!clash())return}
+put('top',[0,-10]);
 }
 function drawMap(){
 routeLayer.clearLayers();tileLayer.clearLayers();
@@ -449,12 +479,20 @@ drawMeetings(nav.on?clock()-nav.tp/60:st.depart);
 
 /* ---------- 計画の画面 ---------- */
 function render(){
-$('#dep').value=fmt2(st.depart);$('#dl').value=fmt2(st.deadline);$('#tunnelRule').value=st.tunnel;$('#allow').value=String(st.allow);
+$('#dep').value=fmt2(st.depart);$('#dl').value=fmt2(st.deadline);$('#tunnelRule').value=st.tunnel;
+{const n=$('#dlNote'),late=routes.length&&st.depart+Tfast/60>st.deadline+.5,al=allowMin();
+n.className='hint'+(late?' err':'');
+n.textContent=!routes.length?'その時刻に間に合う道の中から、通信の良い道を探します。'
+:late?`いちばん速い道でも${fmt(st.depart+Tfast/60)}着で、${fmt(st.deadline)}には間に合いません。`
+:!st.dlSet?`まだ決めていないので、いちばん速い道の到着（${fmt(st.depart+Tfast/60)}）の少しあとにしてあります。変えられます。`
+:al<1?'余裕がないので、いちばん速い道だけを出します。'
+:`いちばん速い道より${al}分遅い道まで、候補にします${st.deadline-st.depart-Tfast/60>MAXEXTRA+.5?'（探すのは30分遅い道までです）':''}。`}
 // Googleマップには出発地と目的地だけでなく、選んでいる道の上の点も「通過点」として渡す（渡さないと、Googleが自分で選んだ別の道になる）。
 // 通過点の数はGoogle側の決まりで、スマホのブラウザは3か所、それ以外は9か所まで
-{const A=routes[sel],n=window.matchMedia&&matchMedia('(pointer:coarse)').matches?3:9,wp=[];
+{const A=routes[sel],n=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)?3:9,wp=[];   // タッチ画面つきのパソコンは9か所でよいので、機種名で見分ける
 if(A&&A.D>2000)for(let k=1;k<=n;k++){const d=A.D*k/(n+1);let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll[0].toFixed(5)+','+A.P[i].ll[1].toFixed(5))}
 $('#gmap').href=`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from)}&destination=${encodeURIComponent(st.to)}&travelmode=driving`+(wp.length?'&waypoints='+encodeURIComponent(wp.join('|')):'');}
+$('#mtSum').innerHTML=st.meetings.length?[...st.meetings].sort((a,b)=>a.s-b.s).map(m=>`<li><span class="t">${fmt(m.s)}–${fmt(m.e)}</span><span>${esc(m.n)}</span>${m.imp?'<em>重要</em>':''}</li>`).join(''):'<li class="none">会議は入っていません</li>';
 $('#actions').hidden=!routes.length;
 if(!routes.length||nav.on)return;
 const plans=routes.map((_,i)=>plan(i,st.depart)),best=bestRoute(st.depart),calm=plans.findIndex(p=>!p.stall);   // calm：会議中にまったく止まらない道のうち、いちばん速い道（routes は速い順）
@@ -467,53 +505,80 @@ const cur=plans[sel],bad=cur.conf.filter(c=>c.ev.l==='bad');
 // 見出し：会議ごとに「止まりそう」な時間を合計し、重要な会議を先に出す。ほかの会議にもあれば合計も添える（チップの数字と食い違わないように）
 const perM=new Map();for(const c of bad)perM.set(c.mt,(perM.get(c.mt)||0)+c.b-c.a);
 const stalls=[...perM].map(([mt,m])=>({mt,m})).filter(x=>x.m>.02).sort((x,y)=>(y.mt.imp?1:0)-(x.mt.imp?1:0)||x.mt.s-y.mt.s);
-const v=$('#verdict');
-if(stalls.length){v.className='verdict bad';v.innerHTML=`<div class="big">${esc(stalls[0].mt.n)}の途中で、${durTxt(stalls[0].m)}止まりそうです</div>`+(stalls.length>1?`<div class="meta">ほかの会議もふくめると、会議中に止まりそうな時間は合計${durTxt(stalls.reduce((s,x)=>s+x.m,0))}です</div>`:'')}
-else if(cur.conf.length){v.className='verdict warn';v.innerHTML='<div class="big">会議中に不安定な時間があります</div>'}
-else{v.className='verdict ok';v.innerHTML='<div class="big">会議中はずっと安定しそうです</div>'}
+const v=$('#verdict'),vl=stalls.length?'bad':cur.conf.length?'warn':'ok';
+let vh=`<div class="vhead"><div><small>${bars(vl)} ${rname(sel)}・会議中の通信予報</small><strong>${vl==='bad'?'止まりそう':vl==='warn'?'不安定':'安定'}</strong></div><div class="vart">${bars(vl)}</div></div>`;
+if(stalls.length)vh+=`<p class="big">${esc(stalls[0].mt.n)}の途中で、${durTxt(stalls[0].m)}止まりそうです</p>`+(stalls.length>1?`<p class="meta">ほかの会議もふくめると、会議中に止まりそうな時間は合計${durTxt(stalls.reduce((s,x)=>s+x.m,0))}です</p>`:'');
+else if(cur.conf.length)vh+='<p class="big">会議中に不安定な時間があります</p>';
+else vh+='<p class="big">会議中はずっと安定しそうです</p>';
 const q={m:0,e:0,n:0},SP=routes[sel].P;SP.forEach((p,i)=>{if(i)q[p.tile?'m':p.est?'e':'n']+=p.t-SP[i-1].t});
 const qt=(q.m+q.e+q.n)||1,pct=x=>Math.round(x/qt*100);
-v.innerHTML+=`<div class="meta">${rname(sel)}／${fmt(cur.dep)}発 → ${fmt(cur.arr)}着${cur.arr>st.deadline?'（次の予定に間に合いません）':''}<br>予報のもと：実測${pct(q.m)}%・近くからの推定${pct(q.e)}%・データなし${pct(q.n)}%</div>`;
+vh+=`<p class="meta">${fmt(cur.dep)}発 → ${fmt(cur.arr)}着${cur.arr>st.deadline+.5?`（${fmt(st.deadline)}に間に合いません）`:''}<br>予報のもと：実測${pct(q.m)}%・近くからの推定${pct(q.e)}%・データなし${pct(q.n)}%</p>`;
 const fi=routes.findIndex(A=>A.T===Tfast),mw=p=>p.conf.reduce((s,c)=>s+c.b-c.a,0),bd=p=>p.conf.reduce((s,c)=>s+(c.ev.l==='bad'?c.b-c.a:0),0),mt=m=>m<.08?'0分':durTxt(m);
 const diff=(pa,pb)=>{const m1=mw(pa),m2=mw(pb),b1=bd(pa),b2=bd(pb),u1=m1-b1,u2=m2-b2;
 if(Math.abs(b1-b2)>=.15)return`会議中に止まりそうな時間は ${mt(b1)} → ${mt(b2)}`+(Math.abs(u1-u2)>=.5?`（不安定な時間は ${mt(u1)} → ${mt(u2)}）`:'');
 if(Math.abs(u1-u2)>=.5)return`会議中に不安定な時間は ${mt(u1)} → ${mt(u2)}`;
 const w1=weakMin(pa.ev),w2=weakMin(pb.ev);return Math.abs(w1-w2)>=.5?`移動全体で通信が弱い時間は ${mt(w1)} → ${mt(w2)}`:''};
 const longer=i=>{const d=Math.round((routes[i].T-Tfast)/60);return d<1?'かかる時間はほぼ同じで':`約${d}分長くなりますが`};
-let cmp='';
-if(fi>=0&&sel!==fi){const x=diff(plans[fi],cur);if(x)cmp=`最速の${rname(fi)}と比べると、${longer(sel)}、${x}。`}
-else if(best!==sel){const x=diff(cur,plans[best]);if(x)cmp=`「通信でおすすめ」の${rname(best)}にすると、${longer(best)}、${x}。`}
-if(cmp)v.innerHTML+=`<div class="meta cmp">${cmp}</div>`;
+// 最速の道とのちがい（「通信でおすすめ」の道とのちがいは、④おすすめの対策に出す）
+if(fi>=0&&sel!==fi){const x=diff(plans[fi],cur);if(x)vh+=`<p class="meta cmp">最速の${rname(fi)}と比べると、${longer(sel)}、${x}。</p>`}
+v.className='verdict '+vl;v.innerHTML=vh;
 // 会議と重なるところ：同じ会議の中で、間が2分半以内の弱い区間は1つにまとめて見せる
 const groups=[];
 for(const c of [...cur.conf].sort((x,y)=>x.a-y.a)){
 const g=groups[groups.length-1];
 if(g&&g.mt===c.mt&&c.a-g.b<=2.5){g.b=Math.max(g.b,c.b);g.items.push(c)}else groups.push({mt:c.mt,a:c.a,b:c.b,items:[c]});
 }
-$('#conf').innerHTML=groups.length?groups.map(g=>{
+for(const g of groups){
 const sum=l=>g.items.reduce((s,c)=>s+(c.ev.l===l?c.b-c.a:0),0),bm=sum('bad'),wm=sum('warn'),why=[];
 for(const c of g.items)for(const w of(c.ev.tn?['トンネル'+(c.ev.why&&c.ev.why!=='トンネル'?`（${c.ev.why}）`:'')]:c.ev.why.split('・')))if(w&&!why.includes(w))why.push(w);
 if(g.items.some(c=>!c.ev.tn&&c.ev.ne>c.ev.n/2))why.push('一部は近くの実測から推定');
-return`<li class="${bm>.02?'bad':'warn'}"><span class="t">${fmt(g.a)}–${fmt(g.b)}</span>　${esc(g.mt.n)}${g.mt.imp?'（重要）':''}<br>${bm>.02?`止まりそう ${durTxt(bm)}`:''}${bm>.02&&wm>.02?'・':''}${wm>.02?`不安定 ${durTxt(wm)}`:''}${why.length?`（${esc(why.slice(0,4).join('・'))}）`:''}</li>`;
-}).join(''):'<li class="ok">重なっているところはありません</li>';
-const sg=suggest(cur);
-let sh=sg.map((o,k)=>{
+g.bad=bm>.02;g.head=`${fmt(g.a)}–${fmt(g.b)}`;g.who=g.mt.n+(g.mt.imp?'（重要）':'');
+g.what=(bm>.02?`止まりそう ${durTxt(bm)}`:'')+(bm>.02&&wm>.02?'・':'')+(wm>.02?`不安定 ${durTxt(wm)}`:'');g.why=why.slice(0,4).join('・');
+}
+{const top=[...groups].sort((x,y)=>(y.bad?1:0)-(x.bad?1:0)||(y.mt.imp?1:0)-(x.mt.imp?1:0)||(y.b-y.a)-(x.b-x.a))[0];
+const ms=st.meetings.filter(m=>m.e>cur.dep&&m.s<cur.arr).sort((x,y)=>x.s-y.s),m0=top?top.mt:ms[0];
+const warnIc='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 2.6 19.4a1 1 0 0 0 .87 1.5h17.06a1 1 0 0 0 .87-1.5z" fill="currentColor"/><path d="M12 9.5v5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.3" fill="#fff"/></svg>';
+$('#ovHead').innerHTML=m0?`<b>${fmt(m0.s)} 〜 ${fmt(m0.e)}</b><span class="chip ${top?(top.bad?'bad':'warn'):'ok'}">${top?warnIc+(top.bad?'止まりそうな区間あり':'注意区間あり'):'重なりなし'}</span><span class="who">${esc(m0.n)}${m0.imp?'（重要）':''}${ms.length>1?`　ほかに移動中の会議 ${ms.length-1}件`:''}</span>`:'<span class="chip na">移動中の会議はありません</span>';
+hot=null;
+if(top){const lv=top.bad?'bad':'warn',c=[...top.items].filter(c=>!top.bad||c.ev.l==='bad').sort((x,y)=>(y.b-y.a)-(x.b-x.a))[0];
+hot={l:lv,ll:posAt(routes[sel],((c.a+c.b)/2-cur.dep)*60),html:`<span class="ci" style="color:${MC[lv]}">${warnIc}</span><span><b>${fmt(c.a)}ごろ</b>　${esc(top.mt.n)}の途中<br>この区間は通信が${top.bad?'止まりそう':'不安定'}です</span>`}}
+}
+$('#conf').innerHTML=groups.length?groups.map(g=>`<li class="${g.bad?'bad':'warn'}"><span class="t">${g.head}</span>　${esc(g.who)}<br>${g.what}${g.why?`（${esc(g.why)}）`:''}</li>`).join(''):'<li class="ok">重なっているところはありません</li>';
+// カレンダーに書き出す内容：移動の予定（出発〜到着）と、会議中に通信が弱くなりそうな時間のメモ
+if(window.TsCal){
+const A=routes[sel],lines=['つながり予報（試作）による見込み',`${rname(sel)}${A.roads.length?`（${A.roads.join('・')} 経由）`:''}　${fmt(cur.dep)}発 → ${fmt(cur.arr)}着`];
+if(groups.length){lines.push('会議中に通信が弱くなりそうな時間：');for(const g of groups)lines.push(`・${g.head} ${g.who}：${g.what}`)}else lines.push('会議中はずっと安定しそうです。');
+lines.push(location.origin+location.pathname);
+let tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}
+calOut={title:`移動：${st.from} → ${st.to}`,day:new Date(),start:cur.dep,end:cur.arr,desc:lines.join('\n'),loc:st.to,tz};
+$('#gcal').href=TsCal.gcalUrl(calOut);$('#gcal').hidden=false;$('#icsOut').hidden=false;
+}
+const sg=suggest(cur).filter(o=>o.off||o.p.i!==best||best===sel);   // 「通信でおすすめ」の道に替えるだけの案は、すぐ上のボタンと同じなので出さない
+const ri='<span class="ri"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M6 18.5c0-6 12-4 12-11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="6" cy="18.5" r="2.8" fill="currentColor"/><circle cx="18" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></span>';
+let sh;
+if(best===sel)sh=`<div class="reco">${ri}<div><b>いまの${rname(sel)}が、通信でおすすめのルートです</b><span>${routes.length>1?'会議中の通信とかかる時間のつり合いが、候補の中でいちばん良い道です。':'ほかに比べられる道は出ていません。'}</span></div></div>`+(routes.length>1?'<button type="button" class="outline" data-go="pick">別のルートを見る</button>':'');
+else{const x=diff(cur,plans[best]),d=Math.round((routes[best].T-routes[sel].T)/60),tm=d>=1?`約${d}分長くなりますが、`:d<=-1?`約${-d}分短くなり、`:'かかる時間はほぼ同じで、';
+sh=`<div class="reco">${ri}<div><b>通信でおすすめは${rname(best)}です</b><span>${x?tm+x+'。':'会議中の通信とかかる時間のつり合いが、候補の中でいちばん良い道です。'}</span></div></div><button type="button" class="outline" data-r="${best}">${rname(best)}に切り替える</button>`}
+sh+=sg.map((o,k)=>{
 const parts=[];
 if(o.off)parts.push(`出発を${fmt(o.p.dep)}に${o.off<0?'早める':'遅らせる'}`);
 if(o.p.i!==sel)parts.push(`${rname(o.p.i)}に変える`);
-return`<div class="card"><b>${esc(parts.join('、'))}</b><span>${o.p.score===0?'会議中はずっと安定':'止まりそうな時間が減る'}／${fmt(o.p.arr)}着</span><button type="button" class="go" data-s="${k}">この案にする</button></div>`;
+return`<div class="opt"><b>${esc(parts.join('、'))}</b><span>${o.p.score===0?'会議中はずっと安定':'止まりそうな時間が減る'}／${fmt(o.p.arr)}着</span><button type="button" class="go" data-s="${k}">この案にする</button></div>`;
 }).join('');
 if(bad.length){const c=[...bad].sort((x,y)=>(y.b-y.a)-(x.b-x.a))[0];sh+=`<p class="tip">ルートを変えられないときは、${fmt(c.a)}〜${fmt(c.b)}を相手に説明してもらう時間にする、資料を出発前に送っておく、といった段取りで備えられます。</p>`}
-if(!sh)sh='<p class="tip">今の計画のままで大丈夫そうです。</p>';
+if(!sg.length&&!bad.length&&best===sel)sh+='<p class="tip">今の計画のままで大丈夫そうです。</p>';
 $('#sug').innerHTML=sh;
-$('#sug').onclick=e=>{const b=e.target.closest('[data-s]');if(!b)return;const o=sg[+b.dataset.s],keep=routes[o.p.i];userPicked=true;st.depart=o.p.dep;pickRoutes(keep);save();render()};
+$('#sug').onclick=e=>{
+const r=e.target.closest('[data-r]');if(r){sel=+r.dataset.r;userPicked=true;render();return}
+if(e.target.closest('[data-go]')){const p=$('#pick'),b1=p.querySelector('button');p.scrollIntoView({block:'center'});if(b1)b1.focus({preventScroll:true});return}
+const b=e.target.closest('[data-s]');if(!b)return;const o=sg[+b.dataset.s],keep=routes[o.p.i];userPicked=true;st.depart=o.p.dep;pickRoutes(keep);save();render()};
 const a0=Math.min(cur.dep,...st.meetings.map(m=>m.s))-5,b0=Math.max(cur.arr,...st.meetings.map(m=>m.e))+5,pc=m=>((m-a0)/(b0-a0)*100).toFixed(2);
-const step=b0-a0>150?30:b0-a0>70?20:10;let ax='';
+const step=[10,15,20,30,60,120,180].find(x=>(b0-a0)/x<=6)||240;let ax='';
 for(let m=Math.ceil(a0/step)*step;m<=b0;m+=step)ax+=`<span style="left:${pc(m)}%">${fmt(m)}</span>`;
 $('#axis').innerHTML=ax;
-let tl=`<div class="lab">移動</div><div class="track">${cur.ev.map(e=>`<div class="blk l-${e.l}" style="left:${pc(e.a)}%;width:${(pc(e.b)-pc(e.a)).toFixed(2)}%" title="${fmt(e.a)}–${fmt(e.b)} ${esc(LV[e.l]+(e.why&&e.l!=='na'?'：'+e.why:''))}"></div>`).join('')}</div>`;
+let tl=`<div class="lab">移動（${fmt(cur.dep)}発 → ${fmt(cur.arr)}着）</div><div class="track">${cur.ev.map(e=>`<div class="blk l-${e.l}" style="left:${pc(e.a)}%;width:${(pc(e.b)-pc(e.a)).toFixed(2)}%" title="${fmt(e.a)}–${fmt(e.b)} ${esc(LV[e.l]+(e.why&&e.l!=='na'?'：'+e.why:''))}"></div>`).join('')}</div>`;
 st.meetings.forEach(mt=>{
-tl+=`<div class="lab" title="${esc(mt.n)}">${esc(mt.n)}</div><div class="track"><div class="mt${mt.imp?' imp':''}" style="left:${pc(mt.s)}%;width:${(pc(mt.e)-pc(mt.s)).toFixed(2)}%"></div>${cur.conf.filter(c=>c.mt===mt).map(c=>`<div class="hit l-${c.ev.l}" style="left:${pc(c.a)}%;width:${Math.max(.6,pc(c.b)-pc(c.a)).toFixed(2)}%"></div>`).join('')}</div>`;
+tl+=`<div class="lab" title="${esc(mt.n)}">${esc(mt.n)}（${fmt(mt.s)}〜${fmt(mt.e)}）</div><div class="track"><div class="mt${mt.imp?' imp':''}" style="left:${pc(mt.s)}%;width:${(pc(mt.e)-pc(mt.s)).toFixed(2)}%"></div>${cur.conf.filter(c=>c.mt===mt).map(c=>`<div class="hit l-${c.ev.l}" style="left:${pc(c.a)}%;width:${Math.max(.6,pc(c.b)-pc(c.a)).toFixed(2)}%"></div>`).join('')}</div>`;
 });
 $('#tl').innerHTML=tl;
 drawMap();
@@ -726,10 +791,13 @@ $('#routes').addEventListener('click',e=>{const b=e.target.closest('[data-i]');i
 const refresh=(keep,again)=>{if(all.length&&!nav.on)pickRoutes(keep?routes[sel]:null);save();render();
 if(again&&!nav.on&&all.some(A=>A.own)&&$('#go').disabled===false)status('予定を変えました。「ルートを調べる」を押すと、この予定に合わせて道順を探し直します。')};
 $('#dep').addEventListener('change',e=>{if(e.target.value){st.depart=toM(e.target.value);refresh(true,true)}});
-$('#allow').addEventListener('change',e=>{st.allow=+e.target.value;refresh(userPicked,true)});
-$('#dl').addEventListener('change',e=>{if(e.target.value){st.deadline=toM(e.target.value);save();render()}});
+$('#dl').addEventListener('change',e=>{if(e.target.value){st.deadline=toM(e.target.value);st.dlSet=true;refresh(userPicked,true)}});
 $('#tunnelRule').addEventListener('change',e=>{st.tunnel=e.target.value;all.forEach(classify);refresh(true,true)});
 $('#showTiles').addEventListener('change',()=>drawMap());
+$('#baseMap').addEventListener('click',()=>{setBase('std');save()});
+$('#basePhoto').addEventListener('click',()=>{setBase('photo');save()});
+// ナビ中は、下のシートの高さぶんだけ地図の拡大ボタンを持ち上げる
+if(window.ResizeObserver)new ResizeObserver(()=>document.body.style.setProperty('--navb',$('#navBot').offsetHeight+'px')).observe($('#navBot'));
 $('#mts').addEventListener('input',e=>{
 const r=e.target.closest('[data-i]');if(!r)return;
 const i=+r.dataset.i,m=st.meetings[i],t=e.target;
@@ -756,5 +824,28 @@ document.addEventListener('visibilitychange',async()=>{if(document.visibilitySta
 $('#from').value=st.from;$('#to').value=st.to;
 renderMeetings();render();
 loadMeta().then(run);
+/* ---------- カレンダー ---------- */
+// 書き出し：移動の予定を .ics ファイルとして保存する（Googleカレンダーへは、リンクを開くだけで入れられる）
+$('#icsOut').addEventListener('click',()=>{
+if(!calOut||!window.TsCal)return;
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([TsCal.toICS(calOut)],{type:'text/calendar;charset=utf-8'}));a.download='tsunagari-yoho.ics';
+document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+});
+// 読み込み：カレンダーから書き出した .ics ファイルの中から、今日の会議を入れる。ファイルはこの端末の中だけで読む
+$('#icsBtn').addEventListener('click',()=>$('#icsFile').click());
+$('#icsFile').addEventListener('change',async e=>{
+const f=e.target.files[0];e.target.value='';
+if(!f||!window.TsCal)return;
+const note=$('#icsNote');note.hidden=false;
+let evs=null;try{evs=TsCal.onDay(TsCal.parse(await f.text()),new Date())}catch(err){}
+if(!evs){note.textContent='このファイルは読めませんでした。カレンダーから書き出した .ics ファイルを選んでください。';return}
+if(!evs.length){note.textContent='このファイルには、今日の時間の決まった予定がありませんでした（終日の予定は入れません）。';return}
+const on=evs.filter(x=>x.online),pick=(on.length?on:evs).slice(0,8),place=evs.find(x=>x.loc&&!x.online&&x.s>=st.depart);
+st.meetings=pick.map(x=>({n:x.n,s:x.s,e:x.e,imp:false}));
+note.textContent=(on.length?`今日の予定${evs.length}件のうち、オンライン会議と思われる${pick.length}件を入れました。`:`オンライン会議かどうか見分けられなかったので、今日の時間の決まった予定${pick.length}件をすべて入れました。いらないものは削除してください。`)
++'重要な会議には「重要」の印を付けてください。'+(place?`このあとの予定「${place.n}」（${fmt(place.s)}〜）の場所は「${place.loc}」です。`:'');
+renderMeetings();refresh(true,true);
+});
+
 window.__tsunagari={nav,router,get routes(){return routes},get all(){return all},get sel(){return sel}};
 }

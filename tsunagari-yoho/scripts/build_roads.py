@@ -222,6 +222,12 @@ def simplify(la, lo):
 
 
 def build(path, out=OUT):
+    try:                                            # 地図データがいつ時点のものかを記録しておく
+        import osmium
+        h = osmium.io.Reader(path).header()
+        log("地図データの時点:", h.get("osmosis_replication_timestamp") or h.get("timestamp") or "不明")
+    except Exception as e:                          # noqa: BLE001
+        log("地図データの時点は読めませんでした:", e)
     return assemble(*read_ways(path), out=out)
 
 

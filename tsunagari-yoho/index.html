@@ -5,72 +5,102 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>つながり予報</title>
 <meta name="description" content="移動中のオンライン会議が止まりそうな場所と時間を、地図とナビで知らせる試作アプリ">
-<meta name="theme-color" content="#15181d">
+<meta name="theme-color" content="#edf4fc">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-48.png" type="image/png" sizes="48x48">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="wrap">
-<header>
-<h1>つながり予報</h1>
-<p>移動中の会議が「どこで・いつ」止まりそうかを、地図とナビで知らせる試作アプリです。</p>
+<header class="top">
+<a class="brand" href="./"><img src="icon-192.png" width="46" height="46" alt=""><h1>つながり予報</h1></a>
+<p class="tagline">移動中の会議を、もっと安心に。</p>
+<nav class="toplinks" aria-label="このページの中の案内"><a href="#plan">今日の予定</a><a href="#howto">使い方</a><a href="#data">データについて</a></nav>
 </header>
 
-<form class="bar" id="search">
-<div class="fld grow">出発地
-<div class="join"><input type="text" id="from" required><button type="button" class="ghost" id="here">現在地</button></div>
+<div class="stage">
+<form class="card" id="search">
+<h2><span class="num">1</span>ルートを設定</h2>
+<div class="in">
+<svg class="ic pin" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.6a2.6 2.6 0 1 1 0-5.2 2.6 2.6 0 0 1 0 5.2z"/></svg>
+<input type="text" id="from" required placeholder="出発地を入力" aria-label="出発地"><button type="button" class="mini" id="here">現在地</button>
 </div>
-<div class="fld grow">目的地<input type="text" id="to" required></div>
-<div class="fld">出発時刻
-<div class="join"><input type="time" id="dep" step="300"><button type="button" class="ghost" id="nowBtn">今すぐ</button></div>
+<div class="in">
+<svg class="ic flag" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M5 2.5A1.25 1.25 0 0 1 6.25 3.75V4H18.4a.8.8 0 0 1 .64 1.28L16.5 8.75l2.54 3.47A.8.8 0 0 1 18.4 13.5H6.25v7.25a1.25 1.25 0 0 1-2.5 0v-17A1.25 1.25 0 0 1 5 2.5z"/></svg>
+<input type="text" id="to" required placeholder="目的地を入力" aria-label="目的地">
 </div>
-<div class="fld">遅れてもよい時間
-<select id="allow" aria-label="遅れてもよい時間"><option value="0">0分（最速だけ）</option><option value="5">5分まで</option><option value="10">10分まで</option><option value="15">15分まで</option><option value="30">30分まで</option></select>
+<div class="pair">
+<div class="box">
+<div class="cap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7v5.2l3.4 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><label for="dep">出発時刻</label><button type="button" class="mini" id="nowBtn">今すぐ</button></div>
+<input type="time" id="dep" step="300">
 </div>
-<button class="go" id="go" type="submit">ルートを調べる</button>
-</form>
+<div class="box">
+<div class="cap"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10M7 21h10M8 3v3.5c0 2 4 3.5 4 5.5s-4 3.5-4 5.5V21M16 3v3.5c0 2-4 3.5-4 5.5s4 3.5 4 5.5V21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg><label for="dl">何時までに着くか</label></div>
+<input type="time" id="dl" step="300">
+</div>
+</div>
+<p class="hint" id="dlNote"></p>
+<button class="go big" id="go" type="submit">ルートを調べる<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
 <p class="status" id="status" role="status">出発地と目的地を入れて「ルートを調べる」を押してください。</p>
-<div class="seg" id="routes"></div>
-<div class="actions" id="actions" hidden>
-<button type="button" class="go" id="navGo">ナビを始める</button>
-<button type="button" class="ghost" id="demoGo">デモ走行で試す</button>
-</div>
+<div class="mtsum"><div class="mthead"><b>今日の会議</b><a href="#plan">予定を変える</a></div><ul id="mtSum"></ul></div>
+</form>
 
-<div class="main">
-<div>
+<section class="card mapcard" aria-label="地図と色の見方">
+<div class="mapbox">
 <div id="map" role="region" aria-label="地図"></div>
 <div class="legend">
 <span><i class="dot l-ok"></i>安定</span>
 <span><i class="dot l-warn"></i>不安定</span>
 <span><i class="dot l-bad"></i>止まりそう</span>
 <span><i class="dot l-na"></i>データなし</span>
-<span><i class="dot l-ok" style="opacity:.45"></i>うすい色は推定</span>
-<label><input type="checkbox" id="showTiles">実測のマスを表示</label>
-<a class="gmap" id="gmap" href="https://www.google.com/maps" target="_blank" rel="noopener">Googleマップでこの道順を見る</a>
+<span><i class="dot l-ok est"></i>うすい色は推定</span>
+<label class="chk"><input type="checkbox" id="showTiles">実測のマスを表示</label>
 </div>
+<div class="basesw" role="group" aria-label="地図の種類"><button type="button" id="baseMap" aria-pressed="true">地図</button><button type="button" id="basePhoto" aria-pressed="false">航空写真</button></div>
 </div>
-<div class="side">
-<div class="verdict" id="verdict"><div class="big">ルートを調べると予報が出ます</div></div>
-<div><h2>会議と重なるところ</h2><ul class="list" id="conf"><li class="na">まだルートがありません</li></ul></div>
-<div><h2>対策の候補</h2><div class="sg" id="sug"><p class="tip">ルートを調べると、出発時刻やルートの変え方を提案します。</p></div></div>
+<div class="maptools">
+<span class="links"><a class="gmap" id="gmap" href="https://www.google.com/maps" target="_blank" rel="noopener">Googleマップでこの道順を見る</a><a class="gmap" id="gcal" href="https://calendar.google.com/" target="_blank" rel="noopener" hidden>Googleカレンダーに入れる</a><button type="button" class="gmap" id="icsOut" hidden>予定ファイル（.ics）で保存</button></span>
 </div>
+</section>
 </div>
 
-<section class="band">
-<h2>時間で見る</h2>
-<div class="axis" id="axis"></div>
-<div class="tl" id="tl"></div>
+<section class="card pick" id="pick" aria-label="ルートの候補">
+<h2 class="sm">ルートを選ぶ</h2>
+<div class="seg" id="routes"></div>
 </section>
 
-<section class="band">
+<div class="steps">
+<section class="card">
+<h2><span class="num">2</span>通信状況を確認</h2>
+<div class="verdict" id="verdict"><p class="big">ルートを調べると予報が出ます</p></div>
+</section>
+<section class="card">
+<h2><span class="num">3</span>会議との重なり</h2>
+<div class="ovhead" id="ovHead"></div>
+<div class="tl" id="tl"></div>
+<div class="axis" id="axis"></div>
+<ul class="list" id="conf"><li class="na">まだルートがありません</li></ul>
+<p class="more"><a href="#plan">会議の時間を変える</a></p>
+</section>
+<section class="card">
+<h2><span class="num">4</span>おすすめの対策</h2>
+<div class="sg" id="sug"><p class="tip">ルートを調べると、出発時刻やルートの変え方を提案します。</p></div>
+<div class="actions" id="actions" hidden>
+<button type="button" class="go" id="navGo">ナビを始める</button>
+<button type="button" class="ghost" id="demoGo">デモ走行で試す</button>
+</div>
+</section>
+</div>
+
+<section class="card band" id="plan">
 <h2>今日の予定</h2>
 <div class="grid2">
-<div class="fld">次の予定（到着しておきたい時刻）<input type="time" id="dl" step="300"></div>
 <div class="fld">トンネルの見方
 <select id="tunnelRule">
 <option value="std">標準（高速道路は不安定、一般道は止まりそう）</option>
@@ -80,17 +110,33 @@
 </div>
 </div>
 <div class="rows" id="mts"></div>
-<button class="ghost" id="add" type="button" style="margin-top:12px">会議を追加</button>
+<div class="btnrow">
+<button class="ghost" id="add" type="button">会議を追加</button>
+<button class="ghost" id="icsBtn" type="button">カレンダーの予定ファイル（.ics）を読み込む</button>
+</div>
+<input type="file" id="icsFile" accept=".ics,text/calendar" hidden>
+<p class="tip" id="icsNote" hidden></p>
+<p class="tip">Googleカレンダー・Outlook・iPhoneのカレンダーなどから書き出した予定ファイル（.ics）を選ぶと、今日の会議が入ります。ZoomやMeet、Teamsの予定を「オンライン会議」として拾います。ファイルはこの端末の中だけで読み、どこにも送りません。</p>
 </section>
 
-<section class="band notes">
+<section class="card band" id="howto">
+<h2>使い方</h2>
+<ol class="how">
+<li><span class="num">1</span><div><b>ルートを設定</b>出発地・目的地・出発時刻と、何時までに着けばよいかを入れて「ルートを調べる」を押します。会議の時間は「今日の予定」で変えられます。</div></li>
+<li><span class="num">2</span><div><b>通信状況を確認</b>地図の道の色が、緑なら安定、黄色なら不安定、赤なら止まりそうです。候補が複数あるときは「ルートを選ぶ」で切り替えます。</div></li>
+<li><span class="num">3</span><div><b>会議との重なり</b>通信の弱い区間を通る時間が、会議の時間と重なるかどうかを見ます。</div></li>
+<li><span class="num">4</span><div><b>おすすめの対策</b>ルートや出発時刻を変える案を選びます。決まったら「ナビを始める」。まずは「デモ走行で試す」でも動きを見られます。</div></li>
+</ol>
+</section>
+
+<section class="card band notes" id="data">
 <h2>データについて</h2>
 <ul>
-<li>地図：国土地理院の地理院タイル（淡色地図）。道順と所要時間：OSRM（© OpenStreetMap contributors）。渋滞は考えていない時間なので、実際より早めに出ます。</li>
+<li>地図：国土地理院の地理院タイル（淡色地図。「航空写真」は全国最新写真（シームレス））。道順と所要時間：OSRM（© OpenStreetMap contributors）。渋滞は考えていない時間なので、実際より早めに出ます。</li>
 <li>「Googleマップでこの道順を見る」は、選んでいる道の上の点を通過点としてGoogleマップに渡します（パソコンは9か所、スマホは3か所まで）。通過点のあいだはGoogleがつなぐので、まったく同じ道になるとは限りません。Googleマップでは通過点が「立ち寄り先」として表示されます。</li>
 <li>場所の検索：Nominatim（OpenStreetMap）と国土地理院の住所検索。</li>
 <li>トンネルの位置：OpenStreetMapの道路データ（大きな道の地図から。無いときは Overpass API）。トンネルの中と出入口は、実測ではなく仮の判断で色を付けています。高速道路のトンネルは対策済みが多いので「不安定」、一般道は「止まりそう」としています（上の設定で変えられます）。</li>
-<li>ルートの候補：「最速」は道順サービス（OSRM）が返した道です。そのほかの候補は、このアプリが自分で探した道順です。高速道路・国道・都道府県道・2車線以上の市町村道だけを入れた地図（© OpenStreetMap contributors）の上で、通信の弱い道ほど「時間が余計にかかる道」とみなして、いちばん軽い道を探します。会議中に通る道は特に重くします。通信をどれだけ重く見るかを5段階に変えて引き直し、「遅れてもよい時間」の中で、まず会議中にまったく「止まりそう」にならない道を最優先し、その中で通信の弱い時間が一番少ないものに「通信でおすすめ」を付けます。会議のない時間に通る弱い区間は、ごく軽くしか数えません（重要な会議中の120分の1）。点数の差がごく小さいときは通信は同じとみなし、速い方をおすすめにします。いちばん速い道には「最速」、会議中にまったく止まらない道のうちいちばん速い道には「会議中に止まらない」の印も付けます。最速の道より遅いのに通信がはっきり良くならない道は、候補に出しません。最速の道だけで会議中の通信が足りているときは、ほかの道順を探しません。</li>
+<li>ルートの候補：「最速」は道順サービス（OSRM）が返した道です。そのほかの候補は、このアプリが自分で探した道順です。高速道路・国道・都道府県道・2車線以上の市町村道だけを入れた地図（© OpenStreetMap contributors）の上で、通信の弱い道ほど「時間が余計にかかる道」とみなして、いちばん軽い道を探します。会議中に通る道は特に重くします。通信をどれだけ重く見るかを5段階に変えて引き直し、「何時までに着くか」に間に合う道の中で（探すのは、いちばん速い道より30分遅い道まで）、まず会議中にまったく「止まりそう」にならない道を最優先し、その中で通信の弱い時間が一番少ないものに「通信でおすすめ」を付けます。会議のない時間に通る弱い区間は、ごく軽くしか数えません（重要な会議中の120分の1）。点数の差がごく小さいときは通信は同じとみなし、速い方をおすすめにします。いちばん速い道には「最速」、会議中にまったく止まらない道のうちいちばん速い道には「会議中に止まらない」の印も付けます。最速の道より遅いのに通信がはっきり良くならない道は、候補に出しません。最速の道だけで会議中の通信が足りているときは、ほかの道順を探しません。</li>
 <li>自分で探した道順は大きな道だけを通ります。ただし、出発地・目的地から大きな道に出るまでの最初と最後は、道順サービスにまかせるので細い道を通ることがあります。曲がり方の案内と所要時間は、探した道順を道順サービスに渡して出してもらっています。</li>
 <li id="ooklaNote">通信の実測：Speedtest® by Ookla® Global Fixed and Mobile Network Performance Maps（CC BY-NC-SA 4.0）。約610m四方のマスごとの平均で、通信会社をまとめた値です。速度テストをした人がいないマスは空になるので、高速道路や山の中は実測が少なめです。</li>
 <li>実測のないマスは、となり（約600m以内）、それでも無ければその外側（約1.2km以内）の実測から推定し、うすい色で表示します。それでも無いところは「データなし」です。</li>
@@ -98,6 +144,7 @@
 <li>ナビ中の操作は、運転していない人が行ってください。</li>
 </ul>
 </section>
+<p class="foot">つながり予報（試作）</p>
 </div>
 
 <div id="navTop" hidden>
@@ -123,6 +170,7 @@
 
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="router.js"></script>
+<script src="calendar.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
