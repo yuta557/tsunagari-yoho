@@ -62,7 +62,7 @@ setBase(st.base);
 if(window.ResizeObserver)new ResizeObserver(()=>map.invalidateSize({pan:false})).observe($('#map'));
 let labT=0;
 // 拡大・縮小のたびに色分けを描き直す。描き直した線が上に来てしまうので、押すための線と印（出発・会議の点）を上に戻す
-map.on('zoomend',()=>{if(!routes.length)return;drawSegs();if(hitLine&&map.hasLayer(hitLine))hitLine.bringToFront();mtLayer.eachLayer(l=>{if(l.bringToFront)l.bringToFront()})});
+map.on('zoomend',()=>{if(!routes.length)return;drawSegs();sizeMarks();if(hitLine&&map.hasLayer(hitLine))hitLine.bringToFront();mtLayer.eachLayer(l=>{if(l.bringToFront)l.bringToFront()})});
 map.on('zoomend viewreset',()=>{scr=null});
 map.on('zoomend moveend',()=>{if(nav.on)return;clearTimeout(labT);labT=setTimeout(placeLabels,60)});
 const routeLayer=L.layerGroup().addTo(map),segLayer=L.layerGroup().addTo(map),mtLayer=L.layerGroup().addTo(map),carLayer=L.layerGroup().addTo(map);
@@ -467,7 +467,8 @@ function stopSpot(cur,g){
 const A=cur.A,P=A.P,sec=m=>(m-cur.dep)*60;
 let j=0;while(j<P.length-1&&P[j+1].t<=sec(g.a))j++;
 const roadAt=i=>{let nm='',ex=false,carry=false;for(const s of A.steps){if(s.i>i)break;let e=isExpress(s);if(!(s.name||s.ref))e=carry;else{carry=e;nm=s.name||s.ref}ex=e}return{nm,ex}};
-const onEx={ex:true,idx:j,ll:P[j].ll,t:g.a};
+let w=j;while(w<P.length-1&&P[w].l!=='warn'&&P[w].l!=='bad')w++;      // 弱い区間の最初の点（地図で見せる場所）
+const onEx={ex:true,idx:w,ll:P[w].ll,t:g.a};
 if(roadAt(j).ex)return onEx;
 const ok=i=>P[i].l==='ok'&&!P[i].tun;
 for(let e=j;e>=0&&P[j].t-P[e].t<=900;e--){
@@ -496,16 +497,18 @@ const around=r=>[['top',[0,-r-2]],['bottom',[0,r+2]],['right',[r+4,0]],['left',[
 const tag=(mk,html,cls,cands,pr)=>{mk.addTo(mtLayer).bindTooltip(html,{permanent:true,direction:cands[0][0],offset:cands[0][1],className:cls});labels.push({mk,html,cls,cands,pr})};
 st.meetings.forEach(mt=>[[mt.s,'開始'],[mt.e,'終了']].forEach(([m,w])=>{
 if(m<=dep||m>=arr)return;
-const mk=L.circleMarker(posAt(A,(m-dep)*60),{radius:8,color:'#fff',weight:3,fillColor:MC.acc,fillOpacity:1}),txt=`${fmt(m)} ${esc(mt.n)}${w}`;
+const mk=L.circleMarker(posAt(A,(m-dep)*60),{radius:8,r0:8,w0:3,color:'#fff',weight:3,fillColor:MC.acc,fillOpacity:1}),txt=`${fmt(m)} ${esc(mt.n)}${w}`;
 if(mt.imp)tag(mk,txt,'tag',around(9),2);else mk.bindTooltip(txt,{direction:'top',offset:[0,-8],className:'tag'}).addTo(mtLayer);
 }));
 const s0=A.P[0].ll,s1=A.P[A.P.length-1].ll;
-if(!nav.on)tag(L.circleMarker(s0,{radius:8,color:MC.acc,weight:5,fillColor:'#fff',fillOpacity:1}),`${esc(st.from)} ${fmt(dep)}発`,'tag',around(11),0);
+if(!nav.on)tag(L.circleMarker(s0,{radius:8,r0:8,w0:5,color:MC.acc,weight:5,fillColor:'#fff',fillOpacity:1}),`${esc(st.from)} ${fmt(dep)}発`,'tag',around(11),0);
 tag(L.marker(s1,{keyboard:false,icon:L.divIcon({className:'',iconSize:[30,34],iconAnchor:[6,31],html:`<svg class="flagpin" viewBox="0 0 30 34" width="30" height="34"><path d="M6 4v27" stroke="${MC.ink}" stroke-width="3" stroke-linecap="round"/><path d="M7.5 4.5h18l-5 6 5 6h-18z" fill="${MC.acc}" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/><circle cx="6" cy="31" r="2.6" fill="${MC.ink}" stroke="#fff" stroke-width="1.2"/></svg>`})}),
 `${esc(st.to)} ${fmt(arr)}着`,'tag',[['right',[22,-18]],['left',[-12,-18]],['top',[9,-36]],['bottom',[0,8]],['right',[22,8]],['left',[-12,8]]],0);
-if(!nav.on&&hot)tag(L.circleMarker(hot.ll,{radius:7,color:'#fff',weight:3,fillColor:MC[hot.l],fillOpacity:1,interactive:false}),hot.html,'callout '+hot.l,[['top',[0,-10]],['bottom',[0,10]],['right',[12,0]],['left',[-12,0]],['top',[-1,-10],'shift'],['top',[1,-10],'shift'],['bottom',[-1,10],'shift'],['bottom',[1,10],'shift']],1);
-placeLabels();
+if(!nav.on&&hot)tag(L.circleMarker(hot.ll,{radius:7,r0:7,w0:3,color:'#fff',weight:3,fillColor:MC[hot.l],fillOpacity:1,interactive:false}),hot.html,'callout '+hot.l,[['top',[0,-10]],['bottom',[0,10]],['right',[12,0]],['left',[-12,0]],['top',[-1,-10],'shift'],['top',[1,-10],'shift'],['bottom',[-1,10],'shift'],['bottom',[1,10],'shift']],1);
+sizeMarks();placeLabels();
 }
+// 遠くから見るときは、会議の開始・終了などの丸印を小さくする（同じ大きさのままだと、丸どうしが重なって団子になる）
+function sizeMarks(){const z=map.getZoom(),k=z>=12?1:z>=10?.75:.6;mtLayer.eachLayer(l=>{if(l.setRadius&&l.options.r0)l.setStyle({radius:l.options.r0*k,weight:Math.max(1.5,l.options.w0*k)})})}
 // 地図の札（出発・到着・会議の開始と終了・吹き出し）の置き場所を決める。
 // それぞれ候補の向きを順に試し、「選んでいる道にかぶる長さ」「ほかの札や地図のボタンとの重なり」「地図からのはみ出し」がいちばん少ない向きにする
 function placeLabels(){
@@ -581,30 +584,60 @@ L.popup({className:'seginfo',maxWidth:270,autoPanPaddingTopLeft:[12,top],autoPan
 // 引いた地図：細かい切れ目が丸い粒の重なりに見えてしまうので、色だけで分け、画面で5ピクセルに満たない「安定・データなし」の切れ端は前の区間にまぜる。
 //           「不安定・止まりそう」は短くても残す。うすい色は、その区間の半分より多くが推定のときだけ。
 // 線の端は丸めない（丸めると、短い区間が粒に見える）
+// 遠くから見るとき用に、区間をまとめ直す。
+// ・同じ見立てがつづく所は1本にする
+// ・画面で10ピクセルに満たない「安定・データなし」は、手前の区間にふくめる（細切れの色が並ぶと、線がでこぼこに見えるため）
+// ・「不安定・止まりそう」は短くても消さず、見えるように前後へ7ピクセルぶんまで広げる
+function lowRuns(P,mpp){
+let runs=[],s=0;
+for(let i=1;i<=P.length;i++){if(i<P.length&&P[i].l===P[s].l)continue;runs.push({a:s,b:Math.min(i,P.length-1),l:P[s].l});s=i}
+const px=r=>(P[r.b].d-P[r.a].d)/mpp,weak=l=>l==='warn'||l==='bad',MINQ=10,MINW=7;
+for(let ch=true;ch;){ch=false;const out=[];
+for(const r of runs){const pv=out[out.length-1];
+if(pv&&(pv.l===r.l||(!weak(r.l)&&px(r)<MINQ))){pv.b=r.b;ch=true;continue}
+out.push({a:r.a,b:r.b,l:r.l})}
+if(out.length>1&&!weak(out[0].l)&&px(out[0])<MINQ){out[1].a=out[0].a;out.shift();ch=true}
+runs=out}
+for(let k=0;k<runs.length;k++){const r=runs[k];if(!weak(r.l))continue;
+for(let g=0;px(r)<MINW&&g<400;g++){const pv=runs[k-1],nx=runs[k+1];let mv=false;
+if(nx&&!weak(nx.l)&&nx.b-nx.a>1){r.b++;nx.a++;mv=true}
+if(px(r)<MINW&&pv&&!weak(pv.l)&&pv.b-pv.a>1){r.a--;pv.b--;mv=true}
+if(!mv)break}}
+return runs;
+}
+// 選んでいる道を描く（白いふち＋色の線）。地図を拡大・縮小するたびに描き直す。
+// ・近くで見るとき（ズーム13以上）：道の形そのままに、区間ごとの色・トンネルの点線・推定のうすい色を描き分ける
+// ・遠くから見るとき：細かい曲がりを画面の2〜3ピクセルぶんならし、「安定」の色の線を端から端まで1本通して、その上に「データなし・不安定・止まりそう」の区間だけを重ねる。
+//   区間ごとに別々の線で描くと、つなぎ目が四角く切れたり丸が連なって見えたりするので、下の線は切らずに通す。重ねる区間は両端を1.5ピクセルずつ延ばし、曲がり角にすき間が出ないようにする
 function drawSegs(){
 segLayer.clearLayers();
 if(!routes.length)return;
 const P=routes[sel].P,z=map.getZoom(),detail=z>=TUNZOOM,mpp=156543.03*Math.cos(P[0].ll[0]*Math.PI/180)/2**z;
-const key=p=>detail?p.l+(p.tun?'t':'')+(p.es?'e':''):p.l;
-let runs=[],s=0;
-for(let i=1;i<=P.length;i++){
+const line=(pts,o)=>L.polyline(pts,Object.assign({weight:7,lineJoin:'round',lineCap:'butt',interactive:false},o)).addTo(segLayer);
+if(detail){
+line(P.map(p=>p.ll),{color:'#fff',weight:12,opacity:.95,lineCap:'round'});
+const key=p=>p.l+(p.tun?'t':'')+(p.es?'e':'');
+for(let s=0,i=1;i<=P.length;i++){
 if(i<P.length&&key(P[i])===key(P[s]))continue;
-runs.push({a:s,b:Math.min(i,P.length-1),l:P[s].l,tun:!!P[s].tun,es:!!P[s].es});s=i;
+const b=Math.min(i,P.length-1);
+if(b>s)line(P.slice(s,b+1).map(q=>q.ll),{color:MC[P[s].l],opacity:P[s].es?.5:1,dashArray:P[s].tun?'3 9':null});
+s=i;
 }
-if(!detail){
-const out=[];
-for(const r of runs){
-const prev=out[out.length-1],px=(P[r.b].d-P[r.a].d)/mpp;
-if(prev&&(r.l===prev.l||((r.l==='ok'||r.l==='na')&&px<5))){prev.b=r.b;continue}
-out.push(r);
+return;
 }
-runs=out;
-for(const r of runs){let e=0,n=0;for(let k=r.a;k<r.b;k++){n++;if(P[k].es)e++}r.es=e>n/2;r.tun=false}
-}
-for(const r of runs){
-if(r.b<=r.a)continue;
-L.polyline(P.slice(r.a,r.b+1).map(q=>q.ll),{color:MC[r.l],weight:7,opacity:r.es?.5:1,dashArray:r.tun?'3 9':null,lineCap:'butt',lineJoin:'round',interactive:false}).addTo(segLayer);
-}
+const tol=z>=11?2:3,ll=q=>map.layerPointToLatLng(q);
+const pcs=lowRuns(P,mpp).map(r=>{const pts=[];for(let i=r.a;i<=r.b;i++)pts.push(map.latLngToLayerPoint(P[i].ll));return{l:r.l,pts:L.LineUtil.simplify(pts,tol)}});
+const base=[];pcs.forEach((c,k)=>c.pts.forEach((q,j)=>{if(!(k&&!j))base.push(q)}));
+line(base.map(ll),{color:'#fff',weight:12,opacity:.95,lineCap:'round',smoothFactor:0});
+line(base.map(ll),{color:MC.ok,smoothFactor:0});
+const ext=(p,n)=>{const dx=n.x-p.x,dy=n.y-p.y,len=Math.hypot(dx,dy);if(!len)return p;const e=Math.min(1.5,len/2)/len;return L.point(p.x+dx*e,p.y+dy*e)};
+for(const lv of['na','warn','bad'])pcs.forEach((c,k)=>{
+if(c.l!==lv)return;
+const pts=c.pts.slice(),pv=pcs[k-1],nx=pcs[k+1];
+if(pv&&pv.pts.length>1)pts.unshift(ext(pts[0],pv.pts[pv.pts.length-2]));
+if(nx&&nx.pts.length>1)pts.push(ext(pts[pts.length-1],nx.pts[1]));
+line(pts.map(ll),{color:MC[lv],smoothFactor:0});
+});
 }
 function drawMap(){
 routeLayer.clearLayers();segLayer.clearLayers();scr=null;hitLine=null;map.closePopup();
@@ -614,7 +647,6 @@ if(i===sel)return;
 L.polyline(A.P.map(p=>p.ll),{color:'#6f7985',weight:5,opacity:.5}).on('click',()=>{if(nav.on)return;sel=i;userPicked=true;render()}).bindTooltip(rname(i)+'（押すと切り替え）',{sticky:true}).addTo(routeLayer);
 });
 const A=routes[sel],P=A.P;
-L.polyline(P.map(p=>p.ll),{color:'#fff',weight:12,opacity:.95,interactive:false}).addTo(routeLayer);
 drawSegs();
 // 押しやすいように、見えない太い線を道の上に重ねておく。押した場所にいちばん近い区間を調べて、通る時刻を出す
 const hit=hitLine=L.polyline(P.map(p=>p.ll),{color:'#000',weight:28,opacity:0}).bindTooltip('',{sticky:true}).addTo(routeLayer);
@@ -996,7 +1028,7 @@ catch(e){status(e.message,true)}
 $('#nowBtn').addEventListener('click',()=>{st.depart=Math.ceil(clockNow());refresh(true,true)});
 $('#routes').addEventListener('click',e=>{const b=e.target.closest('[data-i]');if(b){sel=+b.dataset.i;userPicked=true;render()}});
 const refresh=(keep,again)=>{if(all.length&&!nav.on)pickRoutes(keep?routes[sel]:null);save();render();
-if(again&&!nav.on&&all.some(A=>A.own)&&$('#go').disabled===false)status('予定を変えました。「ルートを調べる」を押すと、この予定に合わせて道順を探し直します。')};
+if(again&&!nav.on&&all.length&&$('#go').disabled===false)status('予定を変えました。「ルートを調べる」を押すと、この予定に合わせて道順を探し直します。')};
 $('#dep').addEventListener('change',e=>{if(e.target.value){st.depart=toM(e.target.value);refresh(true,true)}});
 $('#dl').addEventListener('change',e=>{if(e.target.value){st.deadline=toM(e.target.value);st.dlSet=true;refresh(userPicked,true)}});
 $('#tunnelRule').addEventListener('change',e=>{st.tunnel=e.target.value;all.forEach(classify);refresh(true,true)});
