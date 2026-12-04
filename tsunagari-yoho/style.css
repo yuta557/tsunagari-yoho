@@ -67,10 +67,16 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 
 /* ---- 1: set the route ---- */
 #search{display:flex;flex-direction:column;gap:12px}
-.in{display:flex;align-items:center;gap:8px;min-height:54px;padding:4px 8px 4px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.in{position:relative;display:flex;align-items:center;gap:8px;min-height:54px;padding:4px 8px 4px 14px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
 .in:focus-within{border-color:var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 22%,transparent)}
 .in input[type=text]{flex:1;border:0;background:none;padding:0;min-height:44px;outline:0}
 .in .ic{width:22px;height:22px}
+/* place suggestions shown under the field while typing */
+.ac{position:absolute;z-index:30;left:-1px;right:-1px;top:calc(100% + 6px);margin:0;padding:6px;list-style:none;max-height:min(56vh,340px);overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 12px 32px rgba(18,48,92,.2)}
+.ac li{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 10px;min-height:44px;padding:9px 10px;border-radius:10px;cursor:pointer}
+.ac li b{font-weight:500}
+.ac li small{font-size:12.5px;color:var(--sub)}
+.ac li[aria-selected=true],.ac li:hover{background:var(--panel)}
 .ic.pin{color:var(--ok)}
 .ic.flag{color:light-dark(#f2703a,#ff8d5c)}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:10px}
@@ -98,15 +104,13 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .mapcard{display:flex;flex-direction:column;gap:10px;padding:10px}
 .mapbox{position:relative;display:flex;flex-direction:column;flex:1 1 auto}
 #map{flex:1 1 auto;min-height:clamp(340px,56vh,540px);border-radius:14px;background:var(--panel);z-index:0}
-.legend{position:absolute;z-index:2;top:10px;left:10px;max-width:calc(100% - 190px);display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center;padding:6px 12px;font-size:13px;color:var(--ink);background:color-mix(in srgb,var(--card) 94%,transparent);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 8px rgba(18,48,92,.1)}
+.legend{position:absolute;z-index:2;top:10px;left:10px;max-width:calc(100% - 190px);min-height:44px;display:flex;flex-wrap:wrap;gap:2px 14px;align-items:center;padding:6px 12px;font-size:13px;color:var(--ink);background:color-mix(in srgb,var(--card) 94%,transparent);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 8px rgba(18,48,92,.1)}
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;margin-right:6px}
 .dot.est{opacity:.45}
 .basesw{position:absolute;z-index:2;top:10px;right:10px;display:flex;gap:2px;padding:3px;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:0 2px 8px rgba(18,48,92,.1)}
 .basesw button{border:0;background:none;border-radius:9px;padding:4px 12px;min-height:36px;font-size:14px;font-weight:500;cursor:pointer}
 .basesw button[aria-pressed=true]{background:var(--acc);color:var(--on)}
 .maptools{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:0 4px 2px}
-.chk{display:flex;align-items:center;gap:6px;min-height:28px;cursor:pointer}
-.chk input{width:18px;height:18px;accent-color:var(--acc)}
 .links{margin-left:auto;display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
 .gmap{display:inline-flex;align-items:center;min-height:40px;padding:6px 14px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--acc);font:inherit;font-size:14px;font-weight:500;text-decoration:none;cursor:pointer}
 .l-ok{background:var(--ok)}.l-warn{background:var(--warn)}.l-bad{background:var(--bad)}.l-na{background:var(--na)}
@@ -215,10 +219,17 @@ dialog.sheet::backdrop{background:rgba(12,24,48,.48)}
 .leaflet-tooltip.tag::before{display:none}
 .leaflet-tooltip.callout{font:500 13px/1.45 "Noto Sans JP",sans-serif;color:#12305c;background:#fff;border:1.5px solid #f3cf7c;border-radius:12px;padding:7px 12px 7px 10px;box-shadow:0 6px 18px rgba(18,48,92,.2);white-space:nowrap}
 .leaflet-tooltip.callout.bad{border-color:#f2a892}
+.leaflet-tooltip.callout.shift::before{display:none}
+#map path.leaflet-interactive:focus{outline:none}
 .leaflet-tooltip.callout b{font-weight:700}
 .leaflet-tooltip.callout{display:flex;gap:8px;align-items:flex-start}
 .callout .ci{flex:none;margin-top:1px}
 .callout .ci svg{display:block;width:20px;height:20px}
+.seginfo .leaflet-popup-content-wrapper{border-radius:14px;color:#12305c;box-shadow:0 8px 24px rgba(18,48,92,.24)}
+.seginfo .leaflet-popup-content{margin:10px 26px 10px 14px;font:500 13.5px/1.6 "Noto Sans JP",sans-serif}
+.seginfo b{font-weight:700;font-size:15px}
+.seginfo .lv{font-weight:700}
+.seginfo .lv.ok{color:#0f7d58}.seginfo .lv.warn{color:#9a5d00}.seginfo .lv.bad{color:#c8371a}.seginfo .lv.na{color:#566b88}
 .car{width:34px;height:34px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.4))}
 .flagpin{display:block;filter:drop-shadow(0 1px 2px rgba(18,48,92,.35))}
 
@@ -254,6 +265,7 @@ body.nav .leaflet-bottom{bottom:calc(var(--navb,250px) + 6px)}
 
 @media(max-width:959px){.tagline{flex-basis:100%;order:3;padding-left:0;border-left:0;font-size:14px}}
 @media(max-width:700px){
+.leaflet-tooltip.callout{white-space:normal;width:max-content;max-width:186px}
 .card{padding:16px;border-radius:18px}
 .mapcard{padding:8px}
 .toplinks{margin-left:-8px;flex-basis:100%;order:4}
@@ -261,7 +273,7 @@ body.nav .leaflet-bottom{bottom:calc(var(--navb,250px) + 6px)}
 .top{padding-bottom:8px;gap:4px 18px}
 .leaflet-bottom.leaflet-left{max-width:calc(100% - 58px)}
 .leaflet-control-attribution{font-size:11px}
-.legend{position:static;max-width:none;margin-top:8px;padding:0 4px;background:none;border:0;box-shadow:none;color:var(--sub)}
+.legend{position:static;max-width:none;min-height:0;margin-top:8px;padding:0 4px;background:none;border:0;box-shadow:none;color:var(--sub)}
 .links{margin-left:0;justify-content:flex-start}
 .seg{flex-wrap:nowrap;overflow-x:auto;padding:3px 3px 8px;margin-left:-3px;margin-right:-3px;scroll-snap-type:x proximity}
 .seg button{flex:0 0 auto;max-width:78vw;scroll-snap-align:start}

@@ -21,7 +21,7 @@
 |---|---|---|
 | 地図 | 国土地理院 地理院タイル（淡色地図、全国最新写真（シームレス）） | 「地図／航空写真」のボタンで切り替え |
 | 道順・所要時間 | OSRM（© OpenStreetMap contributors） | 公開のお試しサーバー。渋滞は考えていません |
-| 場所の検索 | Nominatim、国土地理院の住所検索 | |
+| 場所の検索 | Nominatim、国土地理院の住所検索 | 入力中に出る候補は国土地理院の住所検索から（Nominatim は入力中の候補に使ってはいけない決まり） |
 | トンネルの位置 | OpenStreetMap（Overpass API） | |
 | 道のつながり（自分で道順を探すための地図） | OpenStreetMap（Geofabrik の日本の切り出し） | © OpenStreetMap contributors、ODbL。高速道路・国道・都道府県道・2車線以上の市町村道だけを取り出したもの |
 | 通信の実測 | Speedtest® by Ookla® Global Fixed and Mobile Network Performance Maps | CC BY-NC-SA 4.0（非営利のみ）。約610m四方のマスごとの平均。通信会社はまとめた値。直近1年分（4つの四半期）を合わせています |
