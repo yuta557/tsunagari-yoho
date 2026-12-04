@@ -54,7 +54,7 @@ $('#baseMap').setAttribute('aria-pressed',k==='std');$('#basePhoto').setAttribut
 }
 setBase(st.base);
 if(window.ResizeObserver)new ResizeObserver(()=>map.invalidateSize({pan:false})).observe($('#map'));
-map.on('zoomend',()=>placeCallout());
+map.on('zoomend',()=>placeCallout());map.on('moveend',()=>{if(hotMk&&!nav.on)placeCallout()});
 const routeLayer=L.layerGroup().addTo(map),tileLayer=L.layerGroup(),mtLayer=L.layerGroup().addTo(map),carLayer=L.layerGroup().addTo(map);
 map.on('dragstart',()=>{if(nav.on)nav.follow=false});
 const status=(t,err)=>{const s=$('#status');s.textContent=t;s.className='status'+(err?' err':'')};
@@ -444,14 +444,19 @@ L.marker(s1,{keyboard:false,icon:L.divIcon({className:'',iconSize:[30,34],iconAn
 .bindTooltip(`${st.to} ${fmt(arr)}着`,{permanent:true,direction:'right',offset:[22,-18],className:'tag'}).addTo(mtLayer);
 if(!nav.on&&hot){hotMk=L.circleMarker(hot.ll,{radius:7,color:'#fff',weight:3,fillColor:MC[hot.l],fillOpacity:1,interactive:false}).addTo(mtLayer);placeCallout()}
 }
-// 地図の吹き出し：ほかの札（出発・到着・会議の開始と終了）と重ならない向きを、上・下・右・左の順に探す
+// 地図の吹き出し：地図からはみ出さず、ほかの札（出発・到着・会議の開始と終了）とも重ならない向きを、上・下・右・左の中から選ぶ
 function placeCallout(){
 if(!hotMk||!hot||nav.on)return;
 const put=(d,o)=>{hotMk.unbindTooltip();hotMk.bindTooltip(hot.html,{permanent:true,direction:d,offset:o,className:'callout '+hot.l})};
-const clash=()=>{const tp=hotMk.getTooltip(),el=tp&&tp.getElement();if(!el)return false;const r=el.getBoundingClientRect();
-return[...document.querySelectorAll('#map .leaflet-tooltip.tag')].some(t=>{const q=t.getBoundingClientRect();return q.width>0&&!(q.right<r.left-2||q.left>r.right+2||q.bottom<r.top-2||q.top>r.bottom+2)})};
-for(const [d,o] of [['top',[0,-10]],['bottom',[0,10]],['right',[12,0]],['left',[-12,0]]]){put(d,o);if(!clash())return}
-put('top',[0,-10]);
+const M=$('#map').getBoundingClientRect();
+const badness=()=>{const tp=hotMk.getTooltip(),el=tp&&tp.getElement();if(!el)return 0;const r=el.getBoundingClientRect();
+const out=Math.max(0,M.left+4-r.left)+Math.max(0,r.right-M.right+4)+Math.max(0,M.top+4-r.top)+Math.max(0,r.bottom-M.bottom+4);
+const hit=[...document.querySelectorAll('#map .leaflet-tooltip.tag')].some(t=>{const q=t.getBoundingClientRect();return q.width>0&&!(q.right<r.left-2||q.left>r.right+2||q.bottom<r.top-2||q.top>r.bottom+2)});
+return out*10+(hit?30:0)};
+const dirs=[['top',[0,-10]],['bottom',[0,10]],['right',[12,0]],['left',[-12,0]]];
+let best=dirs[0],bs=Infinity;
+for(const d of dirs){put(d[0],d[1]);const b=badness();if(b<bs){bs=b;best=d}if(!b)return}
+put(best[0],best[1]);
 }
 function drawMap(){
 routeLayer.clearLayers();tileLayer.clearLayers();
@@ -601,7 +606,7 @@ if(id!==gen)return;
 dest=b;estCache.clear();
 all=await Promise.all(rs.map(analyse));
 pickRoutes(null);
-map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{padding:[30,30]});
+map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{paddingTopLeft:[40,78],paddingBottomRight:[40,40]});
 render();
 go.disabled=false;
 const nb=all.length,hasRoads=!!(router&&await router.init()),kept=()=>userPicked||nav.on?routes[sel]:null;
@@ -775,7 +780,7 @@ try{nav.lock&&nav.lock.release()}catch(e){}
 try{'speechSynthesis' in window&&speechSynthesis.cancel()}catch(e){}
 Object.assign(nav,{on:false,timer:null,watch:null,lock:null,alt:null});
 document.body.classList.remove('nav');$('#navTop').hidden=true;$('#navBot').hidden=true;carLayer.clearLayers();
-setTimeout(()=>{map.invalidateSize();if(routes.length)map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{padding:[30,30]})},60);
+setTimeout(()=>{map.invalidateSize();if(routes.length)map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{paddingTopLeft:[40,78],paddingBottomRight:[40,40]})},60);
 if(/探しています|調べています/.test($('#status').textContent))status(dataNote());
 render();
 }
@@ -821,6 +826,13 @@ drawMap();renderNav();speak('ルートを切り替えました');
 });
 document.addEventListener('visibilitychange',async()=>{if(document.visibilityState==='visible'&&nav.on&&!nav.sim){try{if(navigator.wakeLock)nav.lock=await navigator.wakeLock.request('screen')}catch(e){}}});
 
+// 「使い方」「データについて」は、上のボタンを押したときだけ小さな窓で開く（外側を押すか「閉じる」、Escキーで閉じる）
+document.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>{const d=$('#'+b.dataset.open);if(d.showModal)d.showModal();else d.setAttribute('open','');d.scrollTop=0}));
+document.querySelectorAll('dialog.sheet').forEach(d=>{
+const shut=()=>d.close?d.close():d.removeAttribute('open');
+d.addEventListener('click',e=>{if(e.target===d)shut()});
+d.querySelector('[data-close]').addEventListener('click',shut);
+});
 $('#from').value=st.from;$('#to').value=st.to;
 renderMeetings();render();
 loadMeta().then(run);

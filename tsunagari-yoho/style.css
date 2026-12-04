@@ -35,8 +35,8 @@ a{color:var(--acc)}
 .brand img{display:block;width:46px;height:46px;border-radius:11px;box-shadow:0 2px 8px rgba(18,48,92,.16)}
 .tagline{margin:0;padding-left:18px;border-left:1.5px solid var(--line);color:var(--sub);font-size:15px}
 .toplinks{margin-left:auto;display:flex;flex-wrap:wrap;gap:2px}
-.toplinks a{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border-radius:10px;color:var(--ink);text-decoration:none;font-size:14px;font-weight:500}
-.toplinks a:hover{background:var(--card)}
+.toplinks a,.toplinks button{display:inline-flex;align-items:center;min-height:44px;padding:8px 12px;border:0;border-radius:10px;background:none;color:var(--ink);text-decoration:none;font:inherit;font-size:14px;font-weight:500;cursor:pointer}
+.toplinks a:hover,.toplinks button:hover{background:var(--card)}
 
 /* ---- cards and the numbered steps ---- */
 .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:20px;box-shadow:var(--shadow)}
@@ -199,6 +199,15 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .notes h2{color:var(--ink)}
 .foot{margin:18px 4px 0;font-size:13px;color:var(--sub);text-align:center}
 
+/* ---- windows opened from the header (how to use / about the data) ---- */
+dialog.sheet{width:min(760px,calc(100vw - 24px));max-height:min(86vh,900px);padding:0;border:0;border-radius:20px;background:var(--card);color:var(--ink);box-shadow:0 24px 64px rgba(10,30,60,.38)}
+dialog.sheet::backdrop{background:rgba(12,24,48,.48)}
+.sheetin{display:flex;flex-direction:column;gap:14px;padding:0 20px 20px}
+.sheethead{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 -20px;padding:14px 20px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.sheethead .ghost{min-height:44px}
+.sheet .how{grid-template-columns:1fr;margin-top:0}
+.sheet ul{margin-top:0}
+
 /* ---- things drawn on the map ---- */
 .leaflet-container{font:14px "Noto Sans JP",sans-serif}
 .leaflet-bar a{color:#12305c}
@@ -248,7 +257,7 @@ body.nav .leaflet-bottom{bottom:calc(var(--navb,250px) + 6px)}
 .card{padding:16px;border-radius:18px}
 .mapcard{padding:8px}
 .toplinks{margin-left:-8px;flex-basis:100%;order:4}
-.toplinks a{padding:4px 8px;min-height:36px;font-size:13.5px;color:var(--sub)}
+.toplinks a,.toplinks button{padding:4px 8px;min-height:36px;font-size:13.5px;color:var(--sub)}
 .top{padding-bottom:8px;gap:4px 18px}
 .leaflet-bottom.leaflet-left{max-width:calc(100% - 58px)}
 .leaflet-control-attribution{font-size:11px}
@@ -263,9 +272,9 @@ body.nav .leaflet-bottom{bottom:calc(var(--navb,250px) + 6px)}
 /* phones: the two small boxes become two one-line rows (label left, value right) */
 @media(max-width:479px){
 .pair{grid-template-columns:1fr}
-.box{flex-direction:row;align-items:center;gap:8px;min-height:54px;padding:4px 12px 4px 14px}
-.cap{flex:1;font-size:14px}
+.box{flex-direction:row;flex-wrap:wrap;align-items:center;gap:0 8px;min-height:54px;padding:4px 12px 4px 14px}
+.cap{flex:1 0 auto;font-size:14px}
 .cap .ic{width:20px;height:20px;margin-right:3px}
 .cap .mini{font-size:13.5px;padding:4px 10px}
-.box input[type=time],.box select{width:auto;font-size:18px}
+.box input[type=time],.box select{flex:0 0 auto;width:auto;margin-left:auto;font-size:18px}
 }
