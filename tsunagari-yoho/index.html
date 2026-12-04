@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Zen+Maru+Gothic:wght@500;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="style.css?v=20261204i">
+<link rel="stylesheet" href="style.css?v=20261204m">
 </head>
 <body>
 <div class="wrap">
@@ -56,6 +56,9 @@
 <section class="card mapcard" aria-label="地図と色の見方">
 <div class="mapbox">
 <div id="map" role="region" aria-label="地図"></div>
+<div class="basesw" role="group" aria-label="地図の種類"><button type="button" id="baseMap" aria-pressed="true">地図</button><button type="button" id="basePhoto" aria-pressed="false">航空写真</button></div>
+</div>
+<div class="maptools">
 <div class="legend">
 <span><i class="dot l-ok"></i>安定</span>
 <span><i class="dot l-warn"></i>不安定</span>
@@ -63,9 +66,6 @@
 <span><i class="dot l-na"></i>データなし</span>
 <span><i class="dot l-ok est"></i>うすい色は推定</span>
 </div>
-<div class="basesw" role="group" aria-label="地図の種類"><button type="button" id="baseMap" aria-pressed="true">地図</button><button type="button" id="basePhoto" aria-pressed="false">航空写真</button></div>
-</div>
-<div class="maptools">
 <span class="links"><a class="gmap" id="gmap" href="https://www.google.com/maps" target="_blank" rel="noopener">Googleマップでこの道順を見る</a><a class="gmap" id="gcal" href="https://calendar.google.com/" target="_blank" rel="noopener" hidden>Googleカレンダーに入れる</a><button type="button" class="gmap" id="icsOut" hidden>予定ファイル（.ics）で保存</button></span>
 </div>
 </section>
@@ -167,6 +167,7 @@
 <li>ルートの候補：「最速」は道順サービス（OSRM）が返した道です。そのほかの候補は、このアプリが自分で探した道順です。高速道路・国道・都道府県道・2車線以上の市町村道だけを入れた地図（© OpenStreetMap contributors）の上で、通信の弱い道ほど「時間が余計にかかる道」とみなして、いちばん軽い道を探します。会議中に通る道は特に重くします。通信をどれだけ重く見るかを5段階に変えて引き直し、「何時までに着くか」に間に合う道の中で（探すのは、いちばん速い道より30分遅い道まで）、まず会議中にまったく「止まりそう」にならない道を最優先し、その中で通信の弱い時間が一番少ないものに「通信でおすすめ」を付けます。会議のない時間に通る弱い区間は、ごく軽くしか数えません（重要な会議中の120分の1）。点数の差がごく小さいときは通信は同じとみなし、速い方をおすすめにします。いちばん速い道には「最速」、会議中にまったく止まらない道のうちいちばん速い道には「会議中に止まらない」の印も付けます。最速の道より遅いのに通信がはっきり良くならない道は、候補に出しません。最速の道だけで会議中の通信が足りているときは、ほかの道順を探しません。</li>
 <li>自分で探した道順は大きな道だけを通ります。ただし、出発地・目的地から大きな道に出るまでの最初と最後は、道順サービスにまかせるので細い道を通ることがあります。曲がり方の案内と所要時間は、探した道順を道順サービスに渡して出してもらっています。</li>
 <li id="ooklaNote">通信の実測：Speedtest® by Ookla® Global Fixed and Mobile Network Performance Maps（CC BY-NC-SA 4.0）。約610m四方のマスごとの平均で、通信会社をまとめた値です。速度テストをした人がいないマスは空になるので、高速道路や山の中は実測が少なめです。</li>
+<li>測定の回数が少ないマスは、まわりの実測に寄せて判断します。Ooklaのデータは、マスの約7割が測定4回以下、約4割は1回だけです。1回の外れた測定で、何もない住宅地が「止まりそう」になっていたためです。測定が多いマスほど自分の値を重く、少ないマスほどまわり（約1.2km以内）の値を重く見ます。自分とまわりを合わせても測定がほとんど無いマスは、「止まりそう」にはせず「不安定」までにします。</li>
 <li>実測のないマスは、となり（約600m以内）、それでも無ければその外側（約1.2km以内）の実測から推定し、うすい色で表示します。それでも無いところは「データなし」です。</li>
 <li>「安定・不安定・止まりそう」の分け方は仮の基準です。遅延が100ミリ秒以上、または速度がWeb会議アプリの推奨（上り・下り約3Mbps）より低いマスを「不安定」以上にしています。</li>
 <li>ナビ中の操作は、運転していない人が行ってください。</li>
@@ -175,8 +176,8 @@
 </dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="router.js?v=20261204i"></script>
-<script src="calendar.js?v=20261204i"></script>
-<script src="app.js?v=20261204i"></script>
+<script src="router.js?v=20261204m"></script>
+<script src="calendar.js?v=20261204m"></script>
+<script src="app.js?v=20261204m"></script>
 </body>
 </html>

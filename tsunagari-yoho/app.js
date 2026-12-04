@@ -38,7 +38,7 @@ if(st.day!==today()){const d=defaults();Object.assign(st,{day:d.day,depart:d.dep
 delete st.allow;
 const save=()=>{try{localStorage.setItem('tsunagari-nav-v1',JSON.stringify(st))}catch(e){}};
 
-let routes=[],all=[],Tfast=0,sel=0,meta=null,gen=0,userPicked=false,dest=null,calOut=null,hot=null,labels=[],tunLines=[],scr=null;
+let routes=[],all=[],Tfast=0,sel=0,meta=null,gen=0,userPicked=false,dest=null,calOut=null,hot=null,labels=[],scr=null,hitLine=null;
 const TUNZOOM=13;   // トンネルの点線は、地図をここまで拡大したときだけ（引いた地図では、ただの切れ目に見えるので実線にする）
 const shardCache={},shardWait={},geoCache={},estCache=new Map();
 let shardSet=null;
@@ -61,10 +61,11 @@ $('#baseMap').setAttribute('aria-pressed',k==='std');$('#basePhoto').setAttribut
 setBase(st.base);
 if(window.ResizeObserver)new ResizeObserver(()=>map.invalidateSize({pan:false})).observe($('#map'));
 let labT=0;
-map.on('zoomend',()=>{const d=map.getZoom()>=TUNZOOM;tunLines.forEach(l=>l.setStyle({dashArray:d?'3 9':null,lineCap:d?'butt':'round'}))});
+// 拡大・縮小のたびに色分けを描き直す。描き直した線が上に来てしまうので、押すための線と印（出発・会議の点）を上に戻す
+map.on('zoomend',()=>{if(!routes.length)return;drawSegs();if(hitLine&&map.hasLayer(hitLine))hitLine.bringToFront();mtLayer.eachLayer(l=>{if(l.bringToFront)l.bringToFront()})});
 map.on('zoomend viewreset',()=>{scr=null});
 map.on('zoomend moveend',()=>{if(nav.on)return;clearTimeout(labT);labT=setTimeout(placeLabels,60)});
-const routeLayer=L.layerGroup().addTo(map),mtLayer=L.layerGroup().addTo(map),carLayer=L.layerGroup().addTo(map);
+const routeLayer=L.layerGroup().addTo(map),segLayer=L.layerGroup().addTo(map),mtLayer=L.layerGroup().addTo(map),carLayer=L.layerGroup().addTo(map);
 map.on('dragstart',()=>{if(nav.on)nav.follow=false});
 const status=(t,err)=>{const s=$('#status');s.textContent=t;s.className='status'+(err?' err':'')};
 
@@ -139,18 +140,38 @@ const tileXY=(lat,lon,z=16)=>{const n=2**z,r=lat*Math.PI/180;return[Math.floor((
 
 const tileAt=(x,y)=>{const sh=shardCache[(x>>6)+'_'+(y>>6)];return(sh&&sh[x+','+y])||null};
 // 実測のないマスは、となり（1マス）→その外側（2マス）の実測を、測定回数で重み付けして平均する
-function estimate(x,y){
-const k=x+','+y;if(estCache.has(k))return estCache.get(k);
-let out=null;
-for(const r of[1,2]){
-let n=0,dn=0,up=0,lat=0;
-for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++){
+// マスの値の決め方。
+// Ooklaのデータは、マスの約7割が測定4回以下（約4割は1回だけ）。1回の外れた測定（遅延600ミリ秒など）で、何もない住宅地が「止まりそう」になっていた。
+// そこで、測定の少ないマスほど、まわり（となりの8マスと、その外側の16マス）の実測に寄せて判断する。
+//   値 =（自分の測定回数×自分の値 ＋ K×まわりの値）÷（自分の測定回数＋K）　K は測定4回ぶん（まわりの実測がそれより少なければ、その分だけ）
+//   平均は「かけ算の平均」（対数の平均）にして、極端な1回に引きずられにくくする
+// 自分とまわりを合わせても測定3回ぶんに満たないマスは、根拠がうすいので「止まりそう」にはせず「不安定」までにする（配列の6番目が true）
+const LN=v=>Math.log(Math.max(v,1));
+function around(x,y){
+const o={W:0,S:[0,0,0],W1:0,S1:[0,0,0]};
+for(const r of[1,2])for(let dx=-r;dx<=r;dx++)for(let dy=-r;dy<=r;dy++){
 if(Math.max(Math.abs(dx),Math.abs(dy))!==r)continue;
 const t=tileAt(x+dx,y+dy);if(!t)continue;
-const w=Math.min(t[3],20);n+=w;dn+=t[0]*w;up+=t[1]*w;lat+=t[2]*w;
+const w=Math.min(t[3],20)*(r===1?1:.5);
+o.W+=w;for(let i=0;i<3;i++)o.S[i]+=w*LN(t[i]);
+if(r===1){o.W1+=w;for(let i=0;i<3;i++)o.S1[i]+=w*LN(t[i])}
 }
-if(n){out=[Math.round(dn/n),Math.round(up/n),Math.round(lat/n),n,r];break}
+return o;
 }
+// 実測のあるマス：まわりとならした値。[下り,上り,遅延,測定回数,0,根拠がうすいか]
+function measured(x,y){
+const t=tileAt(x,y);if(!t)return null;
+const k='m'+x+','+y;if(estCache.has(k))return estCache.get(k);
+const a=around(x,y),n0=Math.min(t[3],20),K=Math.min(4,a.W),out=[0,1,2].map(i=>Math.round(Math.exp((n0*LN(t[i])+(a.W?K*a.S[i]/a.W:0))/(n0+K))));
+out.push(t[3],0,n0+a.W<3);
+estCache.set(k,out);return out;
+}
+// 実測のないマス：となりの実測から推定する。となりに無ければ、その外側から。[下り,上り,遅延,まわりの測定の重み,どの輪か,根拠がうすいか]
+function estimate(x,y){
+const k=x+','+y;if(estCache.has(k))return estCache.get(k);
+const a=around(x,y);let out=null;
+if(a.W1>0)out=[...a.S1.map(v=>Math.round(Math.exp(v/a.W1))),a.W1,1,a.W1<3];
+else if(a.W>0)out=[...a.S.map(v=>Math.round(Math.exp(v/a.W))),a.W,2,a.W<3];
 estCache.set(k,out);return out;
 }
 
@@ -174,9 +195,9 @@ default:return DIR[mod]||'道なりに進みます';
 }
 }
 const lvl=r=>r==null?'na':r>=.4?'bad':r>=.2?'warn':'ok';
-const riskOf=s=>(s[2]>=150?.45:s[2]>=100?.3:s[2]>=60?.15:.05)+(s[0]<3000?.2:0)+(s[1]<3000?.2:0);
+const riskOf=s=>{const r=(s[2]>=150?.45:s[2]>=100?.3:s[2]>=60?.15:.05)+(s[0]<3000?.2:0)+(s[1]<3000?.2:0);return s[5]&&r>=.4?.39:r};   // 根拠のうすいマスは「止まりそう」にしない
 // 道順を自分で探すときに使う：その場所の通信の見立て（実測が無ければ近くからの推定）
-function levelAt(lat,lon){const [x,y]=tileXY(lat,lon),s=tileAt(x,y)||estimate(x,y);return s?lvl(riskOf(s)):'na'}
+function levelAt(lat,lon){const [x,y]=tileXY(lat,lon),s=measured(x,y)||estimate(x,y);return s?lvl(riskOf(s)):'na'}
 function shardKeysAt(lat,lon){const [x,y]=tileXY(lat,lon),o=[];for(const dx of[-2,2])for(const dy of[-2,2]){const k=((x+dx)>>6)+'_'+((y+dy)>>6);if(!o.includes(k))o.push(k)}return o}
 const router=window.TsRouter?TsRouter.create({base:'data/roads/',fetchJson:u=>fetch(u).then(r=>r.ok?r.json():null),shardKeys:shardKeysAt,loadShards:ks=>Promise.all(ks.map(shard)),levelAt}):null;
 function classify(A){
@@ -190,6 +211,7 @@ r=riskOf(src);
 if(lat>=100)w.push('遅延が大きい');
 if(dn<3000)w.push('下りが遅い');
 if(up<3000)w.push('上りが遅い');
+if(src[5]&&w.length)w.push('測定が少ない');
 why=w.join('・');
 }
 if(p.tun&&rule!=='off'){const tr=(rule==='strict'||!p.tun.mw)?.6:.3;if(r==null||tr>r){r=tr;why=p.tun.name}}
@@ -211,7 +233,7 @@ while(t.length<C.length){t.push(t[t.length-1]);d.push(d[d.length-1])}
 const xy=C.map(ll=>tileXY(ll[0],ll[1])),need=new Set();
 for(const [x,y] of xy)for(const dx of[-2,2])for(const dy of[-2,2])need.add(((x+dx)>>6)+'_'+((y+dy)>>6));
 await Promise.all([...need].map(shard));
-const P=C.map((ll,i)=>{const [x,y]=xy[i],tile=tileAt(x,y),est=tile?null:estimate(x,y);return{ll,t:t[i],d:d[i],tile,est,tun:null}});
+const P=C.map((ll,i)=>{const [x,y]=xy[i],tile=measured(x,y),est=tile?null:estimate(x,y);return{ll,t:t[i],d:d[i],tile,est,tun:null}});
 const steps=[];let gi=0;
 for(let k=0;k<legs.length;k++)for(const s of legs[k].steps){
 if((k>0&&s.maneuver.type==='depart')||(k<legs.length-1&&s.maneuver.type==='arrive'))continue;
@@ -439,6 +461,25 @@ const seen=new Set(),pick=[];
 for(const o of out){if(seen.has(o.p.i))continue;seen.add(o.p.i);pick.push(o);if(pick.length===3)break}
 return pick;
 }
+// 「会議場所を変える」案：弱い区間に入る手前で、通信が1分以上つづけて安定している所をさがす（15分より手前は見ない）。
+// 高速道路の上では止まれないので、そのときは場所を決めずに「手前のサービスエリアなどで」と案内する
+function stopSpot(cur,g){
+const A=cur.A,P=A.P,sec=m=>(m-cur.dep)*60;
+let j=0;while(j<P.length-1&&P[j+1].t<=sec(g.a))j++;
+const roadAt=i=>{let nm='',ex=false,carry=false;for(const s of A.steps){if(s.i>i)break;let e=isExpress(s);if(!(s.name||s.ref))e=carry;else{carry=e;nm=s.name||s.ref}ex=e}return{nm,ex}};
+const onEx={ex:true,idx:j,ll:P[j].ll,t:g.a};
+if(roadAt(j).ex)return onEx;
+const ok=i=>P[i].l==='ok'&&!P[i].tun;
+for(let e=j;e>=0&&P[j].t-P[e].t<=900;e--){
+if(!ok(e))continue;
+let a=e;while(a>0&&ok(a-1)&&P[e].t-P[a-1].t<=180)a--;          // 安定がつづく区間（長くても3分ぶんだけ見る）
+const len=P[e].t-P[a].t;
+if(len<60){e=a;continue}
+const back=Math.min(75,len/2);let m=e;while(m>a&&P[e].t-P[m].t<back)m--;   // 区間の端ではなく、1分ほど手前（短い区間なら真ん中）
+const r=roadAt(m);return r.ex?onEx:{ex:false,idx:m,ll:P[m].ll,t:cur.dep+P[m].t/60,road:r.nm};
+}
+return null;
+}
 function posAt(A,ts){
 const P=A.P;let i=0;while(i<P.length-2&&P[i+1].t<ts)i++;
 const a=P[i],b=P[i+1]||a,f=b.t>a.t?Math.min(1,Math.max(0,(ts-a.t)/(b.t-a.t))):0;
@@ -485,7 +526,7 @@ if(ok&&t1>t0)len+=(t1-t0)*Math.hypot(dx,dy);
 }
 return len};
 const box=q=>({l:q.left-M.left,t:q.top-M.top,r:q.right-M.left,b:q.bottom-M.top});
-const placed=[...document.querySelectorAll('.mapbox>.legend,.mapbox>.basesw,#map .leaflet-control-zoom,#map .leaflet-control-attribution')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0).map(box);
+const placed=[...document.querySelectorAll('.mapbox>.basesw,#map .leaflet-control-zoom,#map .leaflet-control-attribution')].map(e=>e.getBoundingClientRect()).filter(q=>q.width>0).map(box);
 const ov=(a,b)=>Math.max(0,Math.min(a.r,b.r)-Math.max(a.l,b.l))*Math.max(0,Math.min(a.b,b.b)-Math.max(a.t,b.t));
 // 'shift' の候補は、札の幅の半分ほど横にずらして置く（矢印は出さない）
 const put=(L1,c)=>{L1.mk.unbindTooltip();L1.mk.bindTooltip(L1.html,{permanent:true,direction:c[0],offset:c[2]?[c[1][0]*Math.max(40,(L1.w||200)/2-18),c[1][1]]:c[1],className:L1.cls+(c[2]?' '+c[2]:'')})};
@@ -529,10 +570,44 @@ let est=false;
 for(let k=a;k<b||k===a;k++){if(P[k].es)est=true;for(const w of(P[k].tn?['トンネル'+(P[k].why&&P[k].why!=='トンネル'?`（${P[k].why}）`:'')]:String(P[k].why||'').split('・')))if(w&&!why.includes(w))why.push(w)}
 const mts=st.meetings.filter(m=>ta<m.e&&tb>m.s);
 const html=`<b>${dur<1?fmt(ta)+'ごろ':fmt(ta)+'〜'+fmt(tb)+'ごろ'}</b>（${durTxt(dur)}）に通ります<br><span class="lv ${l}">${LV[l]}</span>${(l==='bad'||l==='warn')&&why.length?'：'+esc(why.slice(0,4).join('・')):''}${est?'（近くの実測から推定）':''}<br>${mts.length?esc(mts.map(m=>m.n).join('・'))+'の途中です':'会議のない時間です'}`;
-L.popup({className:'seginfo',maxWidth:270,autoPanPadding:[16,16]}).setLatLng(latlng).setContent(html).openOn(map);
+// 吹き出しが、地図の上に重ねたボタン（地図／航空写真）やナビの帯の下にもぐらないよう、そのぶんだけ地図をずらして開く
+const M=$('#map').getBoundingClientRect();let top=12,bot=12;
+if(nav.on){top=$('#navTop').offsetHeight+10;bot=$('#navBot').offsetHeight+10}
+else document.querySelectorAll('.mapbox>.basesw').forEach(e=>{const q=e.getBoundingClientRect();if(q.width&&q.bottom>M.top&&q.top<M.bottom)top=Math.max(top,q.bottom-M.top+8)});
+L.popup({className:'seginfo',maxWidth:270,autoPanPaddingTopLeft:[12,top],autoPanPaddingBottomRight:[12,bot]}).setLatLng(latlng).setContent(html).openOn(map);
+}
+// 選んでいる道の色分けを描く。
+// 拡大しているとき（ズーム13以上）：色・トンネル（点線）・推定（うすい色）を細かく分けて描く。
+// 引いた地図：細かい切れ目が丸い粒の重なりに見えてしまうので、色だけで分け、画面で5ピクセルに満たない「安定・データなし」の切れ端は前の区間にまぜる。
+//           「不安定・止まりそう」は短くても残す。うすい色は、その区間の半分より多くが推定のときだけ。
+// 線の端は丸めない（丸めると、短い区間が粒に見える）
+function drawSegs(){
+segLayer.clearLayers();
+if(!routes.length)return;
+const P=routes[sel].P,z=map.getZoom(),detail=z>=TUNZOOM,mpp=156543.03*Math.cos(P[0].ll[0]*Math.PI/180)/2**z;
+const key=p=>detail?p.l+(p.tun?'t':'')+(p.es?'e':''):p.l;
+let runs=[],s=0;
+for(let i=1;i<=P.length;i++){
+if(i<P.length&&key(P[i])===key(P[s]))continue;
+runs.push({a:s,b:Math.min(i,P.length-1),l:P[s].l,tun:!!P[s].tun,es:!!P[s].es});s=i;
+}
+if(!detail){
+const out=[];
+for(const r of runs){
+const prev=out[out.length-1],px=(P[r.b].d-P[r.a].d)/mpp;
+if(prev&&(r.l===prev.l||((r.l==='ok'||r.l==='na')&&px<5))){prev.b=r.b;continue}
+out.push(r);
+}
+runs=out;
+for(const r of runs){let e=0,n=0;for(let k=r.a;k<r.b;k++){n++;if(P[k].es)e++}r.es=e>n/2;r.tun=false}
+}
+for(const r of runs){
+if(r.b<=r.a)continue;
+L.polyline(P.slice(r.a,r.b+1).map(q=>q.ll),{color:MC[r.l],weight:7,opacity:r.es?.5:1,dashArray:r.tun?'3 9':null,lineCap:'butt',lineJoin:'round',interactive:false}).addTo(segLayer);
+}
 }
 function drawMap(){
-routeLayer.clearLayers();tunLines=[];scr=null;map.closePopup();
+routeLayer.clearLayers();segLayer.clearLayers();scr=null;hitLine=null;map.closePopup();
 if(!routes.length){mtLayer.clearLayers();labels=[];return}
 routes.forEach((A,i)=>{
 if(i===sel)return;
@@ -540,19 +615,9 @@ L.polyline(A.P.map(p=>p.ll),{color:'#6f7985',weight:5,opacity:.5}).on('click',()
 });
 const A=routes[sel],P=A.P;
 L.polyline(P.map(p=>p.ll),{color:'#fff',weight:12,opacity:.95,interactive:false}).addTo(routeLayer);
-let s=0;
-for(let i=1;i<=P.length;i++){
-if(i<P.length&&P[i].l===P[s].l&&P[i].why===P[s].why&&!!P[i].tun===!!P[s].tun&&!!P[i].es===!!P[s].es)continue;
-const seg=P.slice(s,Math.min(i+1,P.length)),p=P[s];
-if(seg.length>1){
-const dash=p.tun&&map.getZoom()>=TUNZOOM;
-const ln=L.polyline(seg.map(q=>q.ll),{color:MC[p.l],weight:7,opacity:p.es?.5:1,dashArray:dash?'3 9':null,lineCap:dash?'butt':'round',interactive:false}).addTo(routeLayer);
-if(p.tun)tunLines.push(ln);
-}
-s=i;
-}
+drawSegs();
 // 押しやすいように、見えない太い線を道の上に重ねておく。押した場所にいちばん近い区間を調べて、通る時刻を出す
-const hit=L.polyline(P.map(p=>p.ll),{color:'#000',weight:28,opacity:0}).bindTooltip('',{sticky:true}).addTo(routeLayer);
+const hit=hitLine=L.polyline(P.map(p=>p.ll),{color:'#000',weight:28,opacity:0}).bindTooltip('',{sticky:true}).addTo(routeLayer);
 hit.on('mousemove',e=>{const i=nearSeg(e.latlng);if(i<0)return;const p=P[i];hit.setTooltipContent(LV[p.l]+(p.l!=='na'&&p.why?'：'+esc(p.why):'')+(p.es?'（近くの実測から推定）':'')+'（押すと通る時刻）')});
 hit.on('click',e=>{hit.closeTooltip();const i=nearSeg(e.latlng);if(i>=0)segInfo(i,e.latlng)});
 drawMeetings(nav.on?clock()-nav.tp/60:st.depart);
@@ -592,21 +657,43 @@ const cur=plans[sel],bad=cur.conf.filter(c=>c.ev.l==='bad');
 const perM=new Map();for(const c of bad)perM.set(c.mt,(perM.get(c.mt)||0)+c.b-c.a);
 const stalls=[...perM].map(([mt,m])=>({mt,m})).filter(x=>x.m>.02).sort((x,y)=>(y.mt.imp?1:0)-(x.mt.imp?1:0)||x.mt.s-y.mt.s);
 const v=$('#verdict'),vl=stalls.length?'bad':cur.conf.length?'warn':'ok';
-let vh=`<div class="vhead"><div><small>${bars(vl)} ${rname(sel)}・会議中の通信予報</small><strong>${vl==='bad'?'止まりそう':vl==='warn'?'不安定':'安定'}</strong></div><div class="vart">${bars(vl)}</div></div>`;
-if(stalls.length)vh+=`<p class="big">${esc(stalls[0].mt.n)}の途中で、${durTxt(stalls[0].m)}止まりそうです</p>`+(stalls.length>1?`<p class="meta">ほかの会議もふくめると、会議中に止まりそうな時間は合計${durTxt(stalls.reduce((s,x)=>s+x.m,0))}です</p>`:'');
-else if(cur.conf.length)vh+='<p class="big">会議中に不安定な時間があります</p>';
-else vh+='<p class="big">会議中はずっと安定しそうです</p>';
 const q={m:0,e:0,n:0},SP=routes[sel].P;SP.forEach((p,i)=>{if(i)q[p.tile?'m':p.est?'e':'n']+=p.t-SP[i-1].t});
 const qt=(q.m+q.e+q.n)||1,pct=x=>Math.round(x/qt*100);
-vh+=`<p class="meta">${fmt(cur.dep)}発 → ${fmt(cur.arr)}着${cur.arr>st.deadline+.5?`（${fmt(st.deadline)}に間に合いません）`:''}<br>予報のもと：実測${pct(q.m)}%・近くからの推定${pct(q.e)}%・データなし${pct(q.n)}%</p>`;
 const fi=routes.findIndex(A=>A.T===Tfast),mw=p=>p.conf.reduce((s,c)=>s+c.b-c.a,0),bd=p=>p.conf.reduce((s,c)=>s+(c.ev.l==='bad'?c.b-c.a:0),0),mt=m=>m<.08?'0分':durTxt(m);
 const diff=(pa,pb)=>{const m1=mw(pa),m2=mw(pb),b1=bd(pa),b2=bd(pb),u1=m1-b1,u2=m2-b2;
 if(Math.abs(b1-b2)>=.15)return`会議中に止まりそうな時間は ${mt(b1)} → ${mt(b2)}`+(Math.abs(u1-u2)>=.5?`（不安定な時間は ${mt(u1)} → ${mt(u2)}）`:'');
 if(Math.abs(u1-u2)>=.5)return`会議中に不安定な時間は ${mt(u1)} → ${mt(u2)}`;
 const w1=weakMin(pa.ev),w2=weakMin(pb.ev);return Math.abs(w1-w2)>=.5?`移動全体で通信が弱い時間は ${mt(w1)} → ${mt(w2)}`:''};
 const longer=i=>{const d=Math.round((routes[i].T-Tfast)/60);return d<1?'かかる時間はほぼ同じで':`約${d}分長くなりますが`};
+// ② 通信状況：まず「安定／不安定／止まりそう」をひとこと、次に数字（会議中に弱い時間・移動全体で弱い時間・到着）、最後に最速の道とのちがい、の順に並べる
+const late=cur.arr>st.deadline+.5,badM=bd(cur),unsM=mw(cur)-badM,wkM=weakMin(cur.ev);
+// 会議が移動と重なる時間（分）と、そのうち測定データの無い時間
+const mtIn=st.meetings.reduce((s,m)=>s+Math.max(0,Math.min(m.e,cur.arr)-Math.max(m.s,cur.dep)),0);
+const naIn=cur.ev.reduce((s,e)=>e.l!=='na'?s:s+st.meetings.reduce((t,m)=>t+Math.max(0,Math.min(e.b,m.e)-Math.max(e.a,m.s)),0),0);
+const svg=d=>`<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const IC={
+clock:svg('<circle cx="12" cy="12" r="8.6" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M12 7.4V12l3.2 2" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>'),
+flag:svg('<path d="M6 3.5v17" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M7.2 4.5h11.3l-2.8 4 2.8 4H7.2z" fill="currentColor"/>'),
+info:svg('<circle cx="12" cy="12" r="10" fill="currentColor"/><circle cx="12" cy="7.6" r="1.4" fill="#fff"/><path d="M12 11v6" stroke="#fff" stroke-width="2.4" stroke-linecap="round"/>'),
+warn:svg('<path d="M12 3.2 2.6 19.4a1 1 0 0 0 .87 1.5h17.06a1 1 0 0 0 .87-1.5z" fill="currentColor"/><path d="M12 9.5v5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.3" fill="#fff"/>'),
+check:svg('<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="m7.4 12.4 3.1 3.1 6.1-6.6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'),
+spark:svg('<path d="M12 3v5M5.2 6.2l3 3.6M3 13.5l4.6.4M18.8 6.2l-3 3.6M21 13.5l-4.6.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>'),
+route:'<svg viewBox="0 0 46 52" aria-hidden="true" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="37.9" cy="11.5" r="5.45" stroke-width="4.7"/><circle cx="11.5" cy="35.5" r="5.45" stroke-width="4.7"/><path d="M37.9 19.6V23.7L20.9 29.5" stroke-width="3.2"/><path d="M11.5 43.6V49.5H18.3" stroke-width="3.2"/></svg>',
+pin:svg('<path d="M12 2.5a7 7 0 0 0-7 7c0 4.9 5.6 10.6 6.4 11.4a.85.85 0 0 0 1.2 0c.8-.8 6.4-6.5 6.4-11.4a7 7 0 0 0-7-7z" fill="currentColor"/><circle cx="12" cy="9.5" r="2.6" fill="#fff"/>'),
+chev:svg('<path d="m9 5.5 6.5 6.5L9 18.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'),
+arrow:svg('<path d="M4.5 12h14M13 6.5l5.5 5.5-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>')};
+const val=m=>m<.08?'<b class="none">なし</b>':durTxt(m).replace(/^約(\d+)(.+)$/,'約<b>$1</b>$2');
+const row=(c,ic,k,x)=>`<div${c?` class="${c}"`:''}><dt>${ic}<span>${k}</span></dt><dd>${x}</dd></div>`;
+const say=vl==='bad'?`<span class="ib">${esc(stalls[0].mt.n)}の途中で、</span><span class="ib">${durTxt(stalls[0].m)}止まりそうです</span>`:vl==='warn'?'会議中に通信が不安定になる時間があります':mtIn>.02?'会議中も安定した通信が期待できます':'移動中に重なる会議はありません';
+let vh=`<div class="vtop"><div class="vlevel">${bars(vl)}<strong>${LV[vl]}</strong></div><div class="vsay"><small>${rname(sel)}の通信予報</small><p>${say}</p></div></div><dl class="vrows">`
++(badM>.02?row('bad',IC.warn,'会議中に止まりそうな時間',val(badM)):'')
++(unsM>.02?row('warn',IC.warn,'会議中に不安定な時間',val(unsM)):'')
++row('',IC.clock,'不安定な区間<small>（移動全体）</small>',val(wkM))
++row(late?'bad':'',IC.flag,'到着予定時刻',`<b>${fmt(cur.arr)}</b>${late?`<small>${fmt(st.deadline)}に間に合いません</small>`:''}`)
++'</dl>';
 // 最速の道とのちがい（「通信でおすすめ」の道とのちがいは、④おすすめの対策に出す）
-if(fi>=0&&sel!==fi){const x=diff(plans[fi],cur);if(x)vh+=`<p class="meta cmp">最速の${rname(fi)}と比べると、${longer(sel)}、${x}。</p>`}
+if(fi>=0&&sel!==fi){const x=diff(plans[fi],cur);if(x)vh+=`<p class="vinfo">${IC.info}<span>最速の${rname(fi)}と比べて${longer(sel)}、${x}。</span></p>`}
+vh+=`<p class="meta">${fmt(cur.dep)}発　予報のもと：実測${pct(q.m)}%・近くからの推定${pct(q.e)}%・データなし${pct(q.n)}%</p>`;
 v.className='verdict '+vl;v.innerHTML=vh;
 // 会議と重なるところ：同じ会議の中で、間が2分半以内の弱い区間は1つにまとめて見せる
 const groups=[];
@@ -639,24 +726,54 @@ let tz='';try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone||''}catch(e){}
 calOut={title:`移動：${st.from} → ${st.to}`,day:new Date(),start:cur.dep,end:cur.arr,desc:lines.join('\n'),loc:st.to,tz};
 $('#gcal').href=TsCal.gcalUrl(calOut);$('#gcal').hidden=false;$('#icsOut').hidden=false;
 }
-const sg=suggest(cur).filter(o=>o.off||o.p.i!==best||best===sel);   // 「通信でおすすめ」の道に替えるだけの案は、すぐ上のボタンと同じなので出さない
-const ri='<span class="ri"><svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M6 18.5c0-6 12-4 12-11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><circle cx="6" cy="18.5" r="2.8" fill="currentColor"/><circle cx="18" cy="6" r="2.6" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></span>';
+// ④ おすすめの対策：まず「このままで大丈夫／注意が必要」をひとことで。注意のときは、できる対応を「おすすめ1つ → ほかの手」の順に並べる
+const sg=suggest(cur).filter(o=>o.off||o.p.i!==best||best===sel);   // 「通信でおすすめ」の道に替えるだけの案は、いちばん上のカードと同じなので出さない
+const topG=[...groups].sort((x,y)=>(y.bad?1:0)-(x.bad?1:0)||(y.mt.imp?1:0)-(x.mt.imp?1:0)||(y.b-y.a)-(x.b-x.a))[0];
+const spot=topG?stopSpot(cur,topG):null;
+const sgTxt=o=>{const t=[];if(o.off)t.push(`出発を${fmt(o.p.dep)}に${o.off<0?'早める':'遅らせる'}`);if(o.p.i!==sel)t.push(`${rname(o.p.i)}に変える`);return t.join('、')};
+const sgRes=o=>(o.p.score===0?'会議中はずっと安定する見込み':'会議中に通信が弱い時間が減る見込み')+`（${fmt(o.p.arr)}着）`;
+const olist=xs=>xs.map(x=>`<div class="ol"><b>${esc(sgTxt(x.o))}</b><span>${sgRes(x.o)}</span><button type="button" class="go" data-s="${x.k}">この案にする</button></div>`).join('');
+const prim=(ic,ti,de,btn)=>`<div class="pick1"><span class="pic">${ic}</span><div class="ptx"><div class="pth"><b>${ti}</b><em>おすすめ</em></div><span>${de}</span></div>${btn}</div>`;
+const optc=(ic,ti,de,body)=>`<details class="optc"><summary><span class="oic">${ic}</span><span class="otx"><b>${ti}</b><span>${de}</span></span><span class="chev">${IC.chev}</span></summary><div class="obody">${body}</div></details>`;
+const big=(attr,tx)=>`<button type="button" class="go big" ${attr}>${tx}${IC.arrow}</button>`;
 let sh;
-if(best===sel)sh=`<div class="reco">${ri}<div><b>いまの${rname(sel)}が、通信でおすすめのルートです</b><span>${routes.length>1?'会議中の通信とかかる時間のつり合いが、候補の中でいちばん良い道です。':'ほかに比べられる道は出ていません。'}</span></div></div>`+(routes.length>1?'<button type="button" class="outline" data-go="pick">別のルートを見る</button>':'');
-else{const x=diff(cur,plans[best]),d=Math.round((routes[best].T-routes[sel].T)/60),tm=d>=1?`約${d}分長くなりますが、`:d<=-1?`約${-d}分短くなり、`:'かかる時間はほぼ同じで、';
-sh=`<div class="reco">${ri}<div><b>通信でおすすめは${rname(best)}です</b><span>${x?tm+x+'。':'会議中の通信とかかる時間のつり合いが、候補の中でいちばん良い道です。'}</span></div></div><button type="button" class="outline" data-r="${best}">${rname(best)}に切り替える</button>`}
-sh+=sg.map((o,k)=>{
-const parts=[];
-if(o.off)parts.push(`出発を${fmt(o.p.dep)}に${o.off<0?'早める':'遅らせる'}`);
-if(o.p.i!==sel)parts.push(`${rname(o.p.i)}に変える`);
-return`<div class="opt"><b>${esc(parts.join('、'))}</b><span>${o.p.score===0?'会議中はずっと安定':'止まりそうな時間が減る'}／${fmt(o.p.arr)}着</span><button type="button" class="go" data-s="${k}">この案にする</button></div>`;
-}).join('');
-if(bad.length){const c=[...bad].sort((x,y)=>(y.b-y.a)-(x.b-x.a))[0];sh+=`<p class="tip">ルートを変えられないときは、${fmt(c.a)}〜${fmt(c.b)}を相手に説明してもらう時間にする、資料を出発前に送っておく、といった段取りで備えられます。</p>`}
-if(!sg.length&&!bad.length&&best===sel)sh+='<p class="tip">今の計画のままで大丈夫そうです。</p>';
+if(vl==='ok'&&!late){
+let l2='現在のルートで進むことをおすすめします。';
+if(best!==sel){const d=Math.round((routes[sel].T-routes[best].T)/60),x=diff(cur,plans[best]);l2=`なお、${rname(best)}のほうが${d>=1?`約${d}分早く着きます`:x||'通信とかかる時間のつり合いが良い道です'}。`}
+sh=`<div class="alert ok">${IC.spark.replace('<svg','<svg class="deco"')}<div class="ah">${IC.check}<b>このまま出発して大丈夫！</b></div><p>${mtIn>.02?'会議中の通信は安定する見込みです。':'移動中に重なる会議はありません。'}<br>${l2}</p>${mtIn>.02&&naIn/mtIn>=.3?`<small>※会議中のうち${durTxt(naIn)}は測定データがなく、予報に入っていません。</small>`:''}</div>`
++(routes.length>1?'<hr class="sep">'+(best!==sel?`<button type="button" class="outline" data-r="${best}">${rname(best)}に切り替える${IC.chev}</button>`:'')+`<button type="button" class="outline" data-go="pick">別のルートを見る${IC.chev}</button>`:'');
+}else{
+const onlyLate=vl==='ok';
+sh=`<div class="alert ${vl==='bad'?'bad':'warn'}"><span class="aic">${IC.warn}</span><div><b>${onlyLate?'<span class="ib">到着時刻に</span><span class="ib">注意が必要です</span>':'<span class="ib">会議中の通信に</span><span class="ib">注意が必要です</span>'}</b><span>${onlyLate?`現在のルートでは${fmt(cur.arr)}着で、${fmt(st.deadline)}に間に合いません。`:vl==='bad'?'現在のルートでは、会議中に通信が止まる可能性があります。':'現在のルートでは、会議中に通信が不安定になる可能性があります。'}</span></div></div>`;
+const opts=[];     // できる対応。先頭を「おすすめ」として大きく出す
+const rsg=sg.map((o,k)=>({o,k})).filter(x=>!x.o.off),tsg=sg.map((o,k)=>({o,k})).filter(x=>x.o.off);
+if(onlyLate){
+if(fi>=0&&fi!==sel&&plans[fi].arr<=st.deadline+.5)opts.push({ic:IC.route,ti:'<span class="ib">別のルートに</span><span class="ib">変更する</span>',de:`最速の${rname(fi)}なら${fmt(plans[fi].arr)}に着き、間に合います。`,btn:big(`data-r="${fi}"`,'このルートに変更する'),sub:'いちばん速い道に変えて、到着を早めます。'});
+}else{
+if(best!==sel){const x=diff(cur,plans[best]),d=Math.round((routes[best].T-routes[sel].T)/60),tm=d>=1?`約${d}分遠回りですが、`:d<=-1?`約${-d}分早く着き、`:'かかる時間はほぼ同じで、';
+opts.push({ic:IC.route,ti:'<span class="ib">別のルートに</span><span class="ib">変更する</span>',de:`${rname(best)}は${tm}会議中の通信がより安定する見込みです。${x?`<small>${x}</small>`:''}`,btn:big(`data-r="${best}"`,'このルートに変更する'),sub:'会議中の通信がより安定する道に変えます。'})}
+else if(rsg.length)opts.push({ic:IC.route,ti:'<span class="ib">別のルートに</span><span class="ib">変更する</span>',de:`${esc(sgTxt(rsg[0].o))}と、${sgRes(rsg[0].o)}です。`,btn:big(`data-s="${rsg[0].k}"`,'このルートに変更する'),sub:'会議中の通信がより安定する道に変えます。',body:olist(rsg)});
+if(tsg.length)opts.push({ic:IC.clock,ti:'<span class="ib">出発時刻を</span><span class="ib">変更する</span>',de:`${esc(sgTxt(tsg[0].o))}と、${sgRes(tsg[0].o)}です。`,btn:big(`data-s="${tsg[0].k}"`,'この時刻に変更する'),sub:'会議時間と通信が不安定な区間が重ならないように調整します。',body:olist(tsg)});
+if(spot){const arr2=cur.arr+Math.max(0,topG.mt.e-spot.t),
+tx=spot.ex?`弱い区間（${fmt(topG.a)}ごろから）は高速道路の上です。高速道路では止まれないので、手前のサービスエリアやパーキングエリアに入って参加する方法があります。到着は、止まっていた時間のぶん遅くなります。`
+:`${fmt(spot.t)}ごろに通る${spot.road?`<b>${esc(spot.road)}</b>`:'道'}<span data-town="${spot.ll.join(',')}"></span>のあたりは、通信が安定している見込みです。${esc(topG.mt.n)}の間、近くの駐車場など安全に止められる場所で参加すると、弱い区間（${fmt(topG.a)}〜${fmt(topG.b)}）を会議中に通らずにすみます。会議が終わってから走り出すと、到着は${fmt(arr2)}ごろになります${arr2>st.deadline+.5?`（${fmt(st.deadline)}には間に合いません）`:''}。`,
+sb=`<button type="button" class="outline" data-stop>${spot.ex?'弱い区間を地図で見る':'地図で場所を見る'}${IC.chev}</button>`;
+opts.push({ic:IC.pin,ti:'<span class="ib">会議場所を</span><span class="ib">変更する</span>',de:tx,btn:big('data-stop',spot.ex?'弱い区間を地図で見る':'地図で場所を見る'),sub:'近くの通信が安定した場所で会議に参加することを検討します。',body:`<p>${tx}</p>${sb}`})}
+}
+if(opts.length){
+sh+=`<h3 class="subhead">${IC.spark}おすすめの対応</h3>`+prim(opts[0].ic,opts[0].ti,opts[0].de,opts[0].btn)
++opts.slice(1).map(o=>optc(o.ic,o.ti,o.sub,o.body||`<p>${o.de}</p>${o.btn.replace('go big','outline')}`)).join('');
+}else{
+sh+='<p class="tip">ルートや出発時刻を変えても、今より良くなる案は見つかりませんでした。</p>';
+if(bad.length){const c=[...bad].sort((x,y)=>(y.b-y.a)-(x.b-x.a))[0];sh+=`<p class="tip">${fmt(c.a)}〜${fmt(c.b)}を相手に説明してもらう時間にする、資料を出発前に送っておく、といった段取りで備えられます。</p>`}
+}
+}
 $('#sug').innerHTML=sh;
+if(spot&&!spot.ex){const key=spot.ll.join(',');hintOf(spot.ll).then(h=>{const el=$('#sug [data-town]'),t=(h||'').split(' ')[1];if(el&&el.dataset.town===key&&t)el.textContent=`（${t} 付近）`})}
 $('#sug').onclick=e=>{
 const r=e.target.closest('[data-r]');if(r){sel=+r.dataset.r;userPicked=true;render();return}
 if(e.target.closest('[data-go]')){const p=$('#pick'),b1=p.querySelector('button');p.scrollIntoView({block:'center'});if(b1)b1.focus({preventScroll:true});return}
+if(e.target.closest('[data-stop]')&&spot){$('#map').scrollIntoView({block:'center'});map.setView(spot.ll,Math.max(map.getZoom(),14));setTimeout(()=>segInfo(spot.idx,L.latLng(spot.ll)),400);return}
 const b=e.target.closest('[data-s]');if(!b)return;const o=sg[+b.dataset.s],keep=routes[o.p.i];userPicked=true;st.depart=o.p.dep;pickRoutes(keep);save();render()};
 const a0=Math.min(cur.dep,...st.meetings.map(m=>m.s))-5,b0=Math.max(cur.arr,...st.meetings.map(m=>m.e))+5,pc=m=>((m-a0)/(b0-a0)*100).toFixed(2);
 const step=[10,15,20,30,60,120,180].find(x=>(b0-a0)/x<=6)||240;let ax='';
@@ -688,7 +805,7 @@ dest=b;estCache.clear();
 if(st.from!=='現在地')remember(st.from,a);remember(st.to,b);
 all=await Promise.all(rs.map(analyse));
 pickRoutes(null);
-{const bb=L.latLngBounds(routes[sel].P.map(p=>p.ll)),fo={paddingTopLeft:[40,66],paddingBottomRight:[40,40]};
+{const bb=L.latLngBounds(routes[sel].P.map(p=>p.ll)),fo={paddingTopLeft:[40,60],paddingBottomRight:[40,40]};
 map.fitBounds(bb,fo);
 // 前の拡大・縮小の動きの途中だと、上の指示が効かないことがあるので、少しあとで確かめて合わせ直す
 setTimeout(()=>{if(id===gen&&!nav.on&&!map.getBounds().contains(bb))map.fitBounds(bb,Object.assign({animate:false},fo))},700)}
@@ -865,7 +982,7 @@ try{nav.lock&&nav.lock.release()}catch(e){}
 try{'speechSynthesis' in window&&speechSynthesis.cancel()}catch(e){}
 Object.assign(nav,{on:false,timer:null,watch:null,lock:null,alt:null});
 document.body.classList.remove('nav');$('#navTop').hidden=true;$('#navBot').hidden=true;carLayer.clearLayers();
-setTimeout(()=>{map.invalidateSize();if(routes.length)map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{paddingTopLeft:[40,66],paddingBottomRight:[40,40]})},60);
+setTimeout(()=>{map.invalidateSize();if(routes.length)map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{paddingTopLeft:[40,60],paddingBottomRight:[40,40]})},60);
 if(/探しています|調べています/.test($('#status').textContent))status(dataNote());
 render();
 }
