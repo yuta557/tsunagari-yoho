@@ -90,6 +90,11 @@ return j.elements.filter(e=>e.geometry&&e.geometry.length>1).map(e=>{const t=e.t
 }
 return null;
 }
+// トンネルの位置：大きな道の地図があればそこから、無ければ外部サービス（Overpass）から調べる
+async function findTunnels(As){
+if(router&&await router.init()&&(router.stats().index.v||1)>=2){try{return await router.tunnels(As.map(A=>A.P.map(p=>p.ll)))}catch(e){}}
+return tunnelsNear(As.map(A=>A.R));
+}
 async function loadMeta(){
 try{const r=await fetch('data/meta.json',{cache:'no-cache'});meta=r.ok?await r.json():null}catch(e){meta=null}
 shardSet=meta&&Array.isArray(meta.shard_keys)?new Set(meta.shard_keys):null;
@@ -254,17 +259,30 @@ c+=w*(Math.max(0,e.b-e.a-mm-mi)*.25+mm*10+mi*30);
 return c;
 }
 const weakMin=ev=>ev.reduce((s,e)=>s+(e.l==='bad'||e.l==='warn'?e.b-e.a:0),0);
-function planOf(A,dep){const ev=events(A,0,dep),conf=conflicts(ev);return{A,dep,arr:dep+A.T/60,ev,conf,score:score(conf),cost:costOf(ev)+(A.T-Tfast)/60*.05}}
+// stall：会議中に「止まりそう」な時間があるか。会議中にまったく止まらない道を、いちばん優先する
+function planOf(A,dep){const ev=events(A,0,dep),conf=conflicts(ev);return{A,dep,arr:dep+A.T/60,ev,conf,score:score(conf),stall:conf.some(c=>c.ev.l==='bad'&&c.b-c.a>.02)?1:0,cost:costOf(ev)+(A.T-Tfast)/60*.3}}
+// p が q よりはっきり良いか：まず「会議中に止まらない」ことで比べ、同じなら点数で比べる（点数の差が3点か1割までなら同じとみなす）
+const clearlyBetter=(p,q)=>p.stall!==q.stall?p.stall<q.stall:p.cost<q.cost-Math.max(3,q.cost*.1);
 function plan(i,dep){const p=planOf(routes[i],dep);p.i=i;return p}
-function bestRoute(dep){let b=0,bp=null;routes.forEach((A,i)=>{const p=plan(i,dep);if(!bp||p.cost<bp.cost-1e-9||(Math.abs(p.cost-bp.cost)<1e-9&&A.T<routes[b].T)){b=i;bp=p}});return b}
-// すべての候補から、「遅れてもよい時間」の中で通信の弱い時間が少ない順に6本まで選ぶ
+// おすすめの決め方：会議中にまったく止まらない道が最優先。その中で点数がいちばん小さい道を選ぶ。
+// ただし点数の差がごく小さいとき（重要な会議中の「不安定」20秒ぶんまで）は、データの粗さより小さい差なので同じとみなし、いちばん速い道を選ぶ
+function bestRoute(dep){
+const ps=routes.map((_,i)=>plan(i,dep));if(!ps.length)return 0;
+let b=0;ps.forEach((p,i)=>{if(clearlyBetter(p,ps[b]))b=i});          // routes は速い順なので、はっきり良いときだけ遅い道に移る
+ps.forEach((p,i)=>{if(i<b&&!clearlyBetter(ps[b],p))b=i});
+return b;
+}
+// 出す候補を選ぶ。最速の道は必ず出す。ほかは「遅れてもよい時間」の中で速い順に見て、
+// それより速い道のどれよりも通信がはっきり良い道だけを残す（遅いのに通信が良くならない道は出さない）
 function pickRoutes(keep){
 if(!all.length){routes=[];sel=0;return}
 Tfast=Math.min(...all.map(A=>A.T));
 const fast=all.find(A=>A.T===Tfast);
-const ok=!st.allow?[fast]:all.filter(A=>(A.T-Tfast)/60<=st.allow+.5).map(A=>({A,c:planOf(A,st.depart).cost})).sort((x,y)=>x.c-y.c||x.A.T-y.A.T).slice(0,6).map(o=>o.A);
-if(!ok.includes(fast))ok[ok.length>=6?5:ok.length]=fast;
-if(keep&&all.includes(keep)&&!ok.includes(keep))ok[ok.length>=6?4:ok.length]=keep;
+const cand=!st.allow?[]:all.filter(A=>A!==fast&&(A.T-Tfast)/60<=st.allow+.5).map(A=>planOf(A,st.depart)).sort((x,y)=>x.A.T-y.A.T);
+let top=planOf(fast,st.depart);const ok=[fast];
+for(const p of cand)if(clearlyBetter(p,top)){ok.push(p.A);top=p}
+while(ok.length>6)ok.splice(1,1);
+if(keep&&all.includes(keep)&&!ok.includes(keep))ok.push(keep);
 routes=ok.sort((x,y)=>x.T-y.T);
 sel=keep&&routes.includes(keep)?routes.indexOf(keep):bestRoute(st.depart);
 }
@@ -288,16 +306,34 @@ if(!router||!(await router.init()))return -1;
 status('大きな道の地図を読み込んでいます…');
 const [sa,sb]=await Promise.all([router.snap(a),router.snap(b)]);
 if(id!==gen)return 0;
-if(!sa||!sb)return -1;
-await router.prefetch(sa.ll,sb.ll);
+if(!sa.length||!sb.length)return -1;
+await router.prefetch(sa[0].ll,sb[0].ll);
 const F=all.reduce((m,A)=>A.T<m.T?A:m,all[0]),seen=new Set(),paths=[];
-for(let k=0;k<LAMS.length;k++){
+const find=async(lam,extra)=>{const p=await router.search(sa,sb,Object.assign({lambda:lam,depart:st.depart,meetings:st.meetings,tunnel:st.tunnel},extra));await sleep(0);return p};
+status(`通信を重さに入れて道順を探しています（1/${LAMS.length}）…`);
+const p0=await find(0);
+if(!p0)return -1;
+// 何分までの遅れなら候補に残すか。自分の見積もり時間は道順サービスより短めに出るので、少し厳しめに見る
+const cap=m=>p0.T+m*60*.85+60,keepIf=p=>{if(p&&p.D>300&&p.T<=cap(30)&&!seen.has(p.key)){seen.add(p.key);paths.push(p)}};
+keepIf(p0);
+const res=[p0];
+for(let k=1;k<LAMS.length;k++){
 if(id!==gen)return 0;
 status(`通信を重さに入れて道順を探しています（${k+1}/${LAMS.length}）…`);
-const p=await router.search(sa,sb,{lambda:LAMS[k],depart:st.depart,meetings:st.meetings,tunnel:st.tunnel});
-if(p&&!seen.has(p.key)&&p.D>300){seen.add(p.key);paths.push(p)}
-await sleep(0);
+const p=await find(LAMS[k]);res.push(p);keepIf(p);
 }
+// 「遅れてもよい時間」をいっぱいまで使って、通信がいちばん良い道を探す：時間内に収まる中でいちばん強い重みを、二分探索で見つける
+if(st.allow>0){
+const lim=cap(st.allow);let hi=-1;
+for(let k=1;k<LAMS.length;k++)if(res[k]&&res[k].T>lim){hi=k;break}
+if(hi>0){
+status('時間内で通信がいちばん良い道を探しています…');
+let l=LAMS[hi-1],h=LAMS[hi];
+for(let i=0;i<3;i++){if(id!==gen)return 0;const m=l>0?Math.sqrt(l*h):h/4,p=await find(m);if(!p)break;if(p.T<=lim){keepIf(p);l=m}else h=m}
+}
+}
+// 高速道路を使わない道（遠い場所どうしでは時間内に収まらないので、近いときだけ探す）
+if(dist(a,b)<50000){if(id!==gen)return 0;status('高速道路を使わない道も探しています…');keepIf(await find(.6,{noFast:true}))}
 if(!paths.length)return -1;
 let added=0;const grids=all.map(A=>gridOf(A));
 await sleep(1100);
@@ -308,10 +344,10 @@ const t0=Date.now(),p=paths[k],vs=router.vias(p);
 try{
 const R=(await osrm([a,...vs.map(v=>v.ll),b],false,[null,...vs.map(v=>v.b),null]))[0];
 // 道順サービスが、探した道順どおりに走ってくれたか（長さがほぼ同じか）を確かめる
-if(R.duration<=F.T+31*60&&R.distance<=p.D*1.12+2.5*(sa.d+sb.d)+400){
+if(R.duration<=F.T+31*60&&R.distance<=p.D*1.12+2.5*(p.sa.d+p.sb.d)+400){
 const A=await analyse(R);
 if(id!==gen)return added;
-if(spurLen(A)<=150&&!grids.some(g=>overlapWith(A,g)>=.93)){A.own=true;A.lam=p.lambda;all.push(A);grids.push(gridOf(A));added++}
+if(spurLen(A)<=150&&!grids.some(g=>overlapWith(A,g)>=.93)){A.own=true;A.lam=p.lambda;A.noFast=p.noFast;all.push(A);grids.push(gridOf(A));added++}
 }
 }catch(e){}
 await sleep(Math.max(150,1050-(Date.now()-t0)));
@@ -414,8 +450,8 @@ $('#actions').hidden=!routes.length;
 if(!routes.length||nav.on)return;
 const plans=routes.map((_,i)=>plan(i,st.depart)),best=bestRoute(st.depart);
 $('#routes').innerHTML=routes.map((A,i)=>{
-const p=plans[i],w=p.conf.some(c=>c.ev.l==='bad')?'bad':p.conf.length?'warn':'ok',ex=Math.round((A.T-Tfast)/60),wk=Math.round(weakMin(p.ev));
-return`<button type="button" data-i="${i}" aria-pressed="${i===sel}"><b>${rname(i)}</b>${A.T===Tfast?'<em class="fast">最速</em>':''}${i===best?'<em>通信でおすすめ</em>':''}<small>約${Math.round(A.T/60)}分${ex>0?`（+${ex}分）`:''}・${(A.D/1000).toFixed(1)}km${A.own?(A.lam?'・通信を考えて探した道':'・大きな道だけで最速'):A.via?'・回り道':''}</small>${A.roads.length?`<small>${esc(A.roads.join('・'))} 経由</small>`:''}<small><i class="dot l-${w}"></i>${w==='ok'?'会議中は安定':w==='warn'?'会議中に不安定あり':'会議中に止まりそう'}・弱い区間 計${wk}分</small></button>`;
+const p=plans[i],w=p.conf.some(c=>c.ev.l==='bad')?'bad':p.conf.length?'warn':'ok',ex=Math.round((A.T-Tfast)/60),wk=weakMin(p.ev),inM=p.conf.reduce((s,c)=>s+c.b-c.a,0),badM=p.conf.reduce((s,c)=>s+(c.ev.l==='bad'?c.b-c.a:0),0);
+return`<button type="button" data-i="${i}" aria-pressed="${i===sel}"><b>${rname(i)}</b>${A.T===Tfast?'<em class="fast">最速</em>':''}${i===best?'<em>通信でおすすめ</em>':''}<small>約${Math.round(A.T/60)}分${ex>0?`（+${ex}分）`:''}・${(A.D/1000).toFixed(1)}km${A.own?(A.noFast?'・高速を使わない道':A.lam?'・通信を考えて探した道':'・大きな道だけで最速'):A.via?'・回り道':''}</small>${A.roads.length?`<small>${esc(A.roads.join('・'))} 経由</small>`:''}<small><i class="dot l-${w}"></i>${w==='ok'?'会議中は安定':w==='warn'?`会議中に不安定 ${durTxt(inM)}`:`会議中に止まりそう ${durTxt(badM)}${inM-badM>.15?`・不安定 ${durTxt(inM-badM)}`:''}`}</small><small>会議の外もふくめた弱い区間：${wk<.15?'なし':durTxt(wk)}</small></button>`;
 }).join('');
 {const c=$('#routes'),b=c.querySelector('[aria-pressed=true]');if(b&&c.scrollWidth>c.clientWidth)c.scrollLeft=Math.max(0,b.offsetLeft-c.offsetLeft-12)}
 const cur=plans[sel],imp=cur.conf.filter(c=>c.mt.imp),bad=imp.filter(c=>c.ev.l==='bad'),badMin=bad.reduce((s,c)=>s+c.b-c.a,0);
@@ -477,22 +513,31 @@ pickRoutes(null);
 map.fitBounds(L.latLngBounds(routes[sel].P.map(p=>p.ll)),{padding:[30,30]});
 render();
 go.disabled=false;
-const nb=all.length;let nd=await ownRoutes(a,b,id),own=nd>=0;
+const nb=all.length,hasRoads=!!(router&&await router.init()),kept=()=>userPicked||nav.on?routes[sel]:null;
+const show=()=>{pickRoutes(kept());if(nav.on){drawMap();renderNav()}else render()};
+let tuns=null,nd=0,own=hasRoads,skipped=false;
+// 大きな道の地図があれば、トンネルは先に分かる。最速の道だけで通信が足りているなら、ほかの道順は探さない
+if(hasRoads){tuns=await findTunnels(all);if(id!==gen)return;if(tuns){applyTunnels(all,tuns);show()}}
+const fast=all.reduce((m,A)=>A.T<m.T?A:m,all[0]);
+const pf=planOf(fast,st.depart);
+if(hasRoads&&!pf.stall&&pf.cost<3)skipped=true;
+else{
+nd=hasRoads?await ownRoutes(a,b,id):-1;
 if(id!==gen)return;
+own=nd>=0;
 if(!own)nd=await detours(a,b,id);
 if(id!==gen)return;
-if(nd){pickRoutes(userPicked||nav.on?routes[sel]:null);if(nav.on)drawMap();else render()}
-const head=own?(nd?`道順サービスの最速ルート${nb}本に、通信を重さに入れて自分で探した道順${nd}本を加えて比べました。`:`${nb}本のルートが見つかりました（通信を重さに入れて探しても、同じ道順になりました）。`)
-:(nd?`道順サービスの候補${nb}本に、回り道の候補${nd}本を加えて比べました。`:`${nb}本のルートが見つかりました（回り道の候補は見つかりませんでした）。`);
-status(head+'トンネルを調べています…');
-const tuns=await tunnelsNear(all.map(A=>A.R));
+if(nd>0)show();
+status('トンネルを調べています…');
+tuns=await findTunnels(all);
 if(id!==gen)return;
-if(tuns){
-applyTunnels(all,tuns);
-pickRoutes(userPicked||nav.on?routes[sel]:null);
-if(nav.on){drawMap();renderNav()}else render();
-status(head+`${rname(sel)}の途中にあるトンネル：${tunnelRuns(routes[sel])}か所。${dataNote()}`);
-}else status(head+`トンネルの情報は取得できませんでした（問い合わせ先が混雑しています）。${dataNote()}`);
+if(tuns){applyTunnels(all,tuns);show()}
+}
+const n=routes.length;
+const head=skipped?'最速の道で、会議中の通信は安定しそうです。ほかの道順は探していません。'
+:nd>0?`${own?'通信を重さに入れて自分で探した道順':'回り道の候補'}${nd}本を、最速の道と比べました。`+(n>1?`時間が延びるぶん通信がはっきり良くなる道だけを出しています（${n}本）。`:'最速の道より通信がはっきり良くなる道は無かったので、最速の道だけを出しています。')
+:`最速の道のほかに、比べられる道順は見つかりませんでした。`;
+status(head+(tuns?`${rname(sel)}の途中にあるトンネル：${tunnelRuns(routes[sel])}か所。`:'トンネルの情報は取得できませんでした（問い合わせ先が混雑しています）。')+dataNote());
 }catch(e){if(id===gen)status(e.message||'うまく調べられませんでした。少し待ってからもう一度押してください。',true)}
 go.disabled=false;
 }
@@ -591,7 +636,7 @@ try{
 const rs=await osrm([ll,dest],false),As=await Promise.all(rs.map(analyse));
 gen++;all=[As[0]];routes=[As[0]];sel=0;Tfast=As[0].T;Object.assign(nav,{i:0,tp:0,d:0,off:0,alt:null,tick:0});nav.spoken.clear();nav.alerted.clear();
 drawMap();speak('ルートを引き直しました');
-tunnelsNear([rs[0]]).then(t=>{if(t&&routes[0]===As[0]){applyTunnels(routes,t);drawMap();renderNav()}});
+findTunnels([As[0]]).then(t=>{if(t&&routes[0]===As[0]){applyTunnels(routes,t);drawMap();renderNav()}});
 }catch(e){toast('ルートを引き直せませんでした。電波の良いところでもう一度試します。')}
 nav.busy=false;renderNav();
 }
@@ -603,7 +648,7 @@ const A=routes[sel],now=clock(),curScore=score(conflicts(events(A,nav.tp,now)));
 if(!manual&&curScore===0)return;
 if(manual)toast('ほかのルートを調べています…');
 try{
-const rs=await osrm([nav.pos,dest],3),As=await Promise.all(rs.map(analyse)),tuns=await tunnelsNear(rs);
+const rs=await osrm([nav.pos,dest],3),As=await Promise.all(rs.map(analyse)),tuns=await findTunnels(As);
 if(tuns)applyTunnels(As,tuns);
 let best=null;
 for(const B of As){const sc=score(conflicts(events(B,0,clock())));if(!best||sc<best.sc-1e-9||(Math.abs(sc-best.sc)<1e-9&&B.T<best.B.T))best={B,sc}}
@@ -654,7 +699,7 @@ $('#routes').addEventListener('click',e=>{const b=e.target.closest('[data-i]');i
 const refresh=(keep,again)=>{if(all.length&&!nav.on)pickRoutes(keep?routes[sel]:null);save();render();
 if(again&&!nav.on&&all.some(A=>A.own)&&$('#go').disabled===false)status('予定を変えました。「ルートを調べる」を押すと、この予定に合わせて道順を探し直します。')};
 $('#dep').addEventListener('change',e=>{if(e.target.value){st.depart=toM(e.target.value);refresh(true,true)}});
-$('#allow').addEventListener('change',e=>{st.allow=+e.target.value;refresh(userPicked)});
+$('#allow').addEventListener('change',e=>{st.allow=+e.target.value;refresh(userPicked,true)});
 $('#dl').addEventListener('change',e=>{if(e.target.value){st.deadline=toM(e.target.value);save();render()}});
 $('#tunnelRule').addEventListener('change',e=>{st.tunnel=e.target.value;all.forEach(classify);refresh(true,true)});
 $('#showTiles').addEventListener('change',()=>drawMap());
@@ -684,5 +729,5 @@ document.addEventListener('visibilitychange',async()=>{if(document.visibilitySta
 $('#from').value=st.from;$('#to').value=st.to;
 renderMeetings();render();
 loadMeta().then(run);
-window.__tsunagari={nav,get routes(){return routes},get all(){return all},get sel(){return sel}};
+window.__tsunagari={nav,router,get routes(){return routes},get all(){return all},get sel(){return sel}};
 }

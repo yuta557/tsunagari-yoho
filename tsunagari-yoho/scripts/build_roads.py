@@ -23,9 +23,15 @@ import traceback
 
 import numpy as np
 
-# 日本全体の OpenStreetMap データ（約2GB）。1つ目が取れなければ2つ目を試す
+# 日本全体の OpenStreetMap データ（2GB強）。配布元は混んでいると極端に遅くなるので、
+# 最初の45秒で遅すぎる（毎秒2MB未満）と分かったら次の配布元を試す。最後の1つは遅くても最後まで待つ
 URLS = ["https://download.geofabrik.de/asia/japan-latest.osm.pbf",
-        "https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf"]
+        "https://download.openstreetmap.fr/extracts/asia/japan-latest.osm.pbf",
+        "https://download.geofabrik.de/asia/japan-latest.osm.pbf"]
+
+
+class TooSlow(Exception):
+    pass
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "..", "data", "roads")
 LOG = os.path.join(HERE, "..", "data", "roads_log.txt")
@@ -39,7 +45,7 @@ CLASS = {"motorway": 0, "trunk": 1, "primary": 2, "secondary": 3, "tertiary": 4,
 SPEED = {"motorway": 90, "motorway_link": 45, "trunk": 85, "trunk_link": 40,
          "primary": 65, "primary_link": 30, "secondary": 55, "secondary_link": 25,
          "tertiary": 40, "tertiary_link": 20, "unclassified": 25, "residential": 25}
-F_LINK, F_ONEWAY, F_TUNNEL, F_TOLL = 8, 16, 32, 64
+F_LINK, F_ONEWAY, F_TUNNEL, F_TOLL, F_MOTORROAD = 8, 16, 32, 64, 128
 NO = ("no", "private")
 
 _log_lines = []
@@ -60,17 +66,32 @@ def save_log():
         pass
 
 
-def download(url):
+def download(url, min_rate=None, guard_s=45):
+    """min_rate（バイト/秒）を渡すと、最初の45秒でそれより遅いときに TooSlow を出してやめる"""
     import requests
     tmp = tempfile.NamedTemporaryFile(suffix=".osm.pbf", delete=False)
-    got = 0
-    with requests.get(url, stream=True, timeout=(30, 300)) as r:
-        r.raise_for_status()
-        for chunk in r.iter_content(4 << 20):
-            tmp.write(chunk)
-            got += len(chunk)
-    tmp.close()
-    log("ダウンロード完了", round(got / 1e6), "MB")
+    got, mark, t0, checked = 0, 0, time.time(), False
+    try:
+        with requests.get(url, stream=True, timeout=(30, 300)) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("content-length") or 0)
+            for chunk in r.iter_content(1 << 20):
+                tmp.write(chunk)
+                got += len(chunk)
+                el = time.time() - t0
+                if min_rate and not checked and el >= guard_s:
+                    checked = True
+                    if got / el < min_rate:
+                        raise TooSlow(f"遅すぎます（{round(got / 1e6 / el, 2)} MB/秒）")
+                if got - mark >= 250e6:             # どこまで進んだかを、ときどき書き出す
+                    mark = got
+                    log(f"  {round(got / 1e6)} / {round(total / 1e6)} MB（{round(got / 1e6 / max(1, el), 1)} MB/秒）")
+        tmp.close()
+    except BaseException:
+        tmp.close()
+        os.unlink(tmp.name)
+        raise
+    log("ダウンロード完了", round(got / 1e6), "MB／", round((time.time() - t0) / 60, 1), "分")
     return tmp.name
 
 
@@ -132,6 +153,8 @@ def read_ways(path):
             flags |= F_TUNNEL
         if t.get("toll") == "yes":
             flags |= F_TOLL
+        if t.get("motorroad") == "yes":            # 自動車専用道路
+            flags |= F_MOTORROAD
         ms = num(t.get("maxspeed"))
         speed = int(round(ms * 0.8)) if ms and 10 <= ms <= 130 else SPEED[hw]
         speed = max(10, min(110, speed))
@@ -296,9 +319,10 @@ def assemble(way_attr, refs, lat5, lon5, offs, attrs, out=OUT):
         length = float(np.hypot(np.diff(lo) * kx, np.diff(la) * 1.1054).sum())
         if length < 1:
             continue
-        k = simplify(la, lo)
-        la, lo = la[k], lo[k]
         flags, speed, name = attrs[int(seg_attr[s])]
+        if not flags & F_TUNNEL:                    # トンネルは、ルートと点どうしで照らし合わせるので間引かない
+            k = simplify(la, lo)
+            la, lo = la[k], lo[k]
         a = node_id.setdefault(int(nodes[0]), len(node_id))
         b = node_id.setdefault(int(nodes[-1]), len(node_id))
         pts = [int(la[0]), int(lo[0])]
@@ -331,7 +355,8 @@ def assemble(way_attr, refs, lat5, lon5, offs, attrs, out=OUT):
         with open(p, "w", encoding="utf-8") as f:
             json.dump({"names": t["names"], "e": t["e"]}, f, ensure_ascii=False, separators=(",", ":"))
         size += os.path.getsize(p)
-    index = {"z": Z, "tiles": sorted(f"{x}_{y}" for x, y in tiles), "edges": n_edge, "nodes": len(node_id),
+    # v=2：トンネルの形を間引かずに入れている（ルートと点どうしで照らし合わせられる）
+    index = {"v": 2, "z": Z, "tiles": sorted(f"{x}_{y}" for x, y in tiles), "edges": n_edge, "nodes": len(node_id),
              "km": round(total_m / 1000), "built": dt.date.today().isoformat(),
              "source": "© OpenStreetMap contributors (ODbL)"}
     with open(os.path.join(tmp, "index.json"), "w", encoding="utf-8") as f:
@@ -350,10 +375,10 @@ def main(path=None, out=OUT):
         if path is None:
             import subprocess
             subprocess.run([sys.executable, "-m", "pip", "install", "-q", "osmium>=4,<5"], check=True)
-            for url in URLS:
+            for i, url in enumerate(URLS):
                 try:
                     log("ダウンロード開始:", url)
-                    path = tmp = download(url)
+                    path = tmp = download(url, 2e6 if i < len(URLS) - 1 else None)
                     break
                 except Exception as e:              # noqa: BLE001
                     log("取れませんでした:", e)

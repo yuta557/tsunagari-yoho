@@ -3,7 +3,8 @@
    いちばん軽い道順を探す（A* という探し方）。地図は必要なマスだけ、その場で読み込む。 */
 (function(root){
 'use strict';
-const F_LINK=8,F_ONEWAY=16,F_TUNNEL=32;
+const F_LINK=8,F_ONEWAY=16,F_TUNNEL=32,F_MOTORROAD=128;
+const fast=e=>(e.f&7)===0||!!(e.f&F_MOTORROAD);   // 高速道路・自動車専用道路
 const RAD=Math.PI/180;
 const distM=(a,b)=>{const kx=Math.cos((a[0]+b[0])/2*RAD)*111320;return Math.hypot((b[1]-a[1])*kx,(b[0]-a[0])*110540)};
 const brg=(a,b)=>(Math.atan2((b[1]-a[1])*Math.cos(a[0]*RAD),b[0]-a[0])/RAD+360)%360;
@@ -86,21 +87,25 @@ for(let i=0;i<=n;i++){const p=[a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n],[x,y]=
 return Promise.all([...keys].map(loadTile));
 }
 
-/* 場所から一番近い「大きな道」の上の点を探す（高速道路とトンネルの中には直接は入れないので除く） */
-async function snap(ll){
+/* 場所の近くにある「大きな道」の上の点を、近い順にいくつか返す（高速道路とトンネルの中には直接は入れないので除く）。
+   一番近い道が行き止まりや一方通行で使えないことがあるので、候補を複数持っておく */
+async function snap(ll,max){
 const keys=new Set(),dl=3000/110540,dn=3000/(111320*Math.cos(ll[0]*RAD));
 for(const p of[[ll[0],ll[1]],[ll[0]+dl,ll[1]+dn],[ll[0]+dl,ll[1]-dn],[ll[0]-dl,ll[1]+dn],[ll[0]-dl,ll[1]-dn]])keys.add(tkey(p));
 await Promise.all([...keys].map(loadTile));
-const kx=Math.cos(ll[0]*RAD)*111320,ky=110540;let best=null;
+const kx=Math.cos(ll[0]*RAD)*111320,ky=110540,out=[];
 for(const k of keys)for(const e of tileEdges.get(k)||[]){
-if((e.f&7)===0||(e.f&F_TUNNEL)||((e.f&F_LINK)&&(e.f&7)<=1))continue;
+if(fast(e)||(e.f&F_TUNNEL)||((e.f&F_LINK)&&(e.f&7)<=1))continue;
+let best=null;
 for(let i=0;i<e.pts.length-1;i++){
 const p=e.pts[i],q=e.pts[i+1],px=(p[1]-ll[1])*kx,py=(p[0]-ll[0])*ky,vx=(q[1]-p[1])*kx,vy=(q[0]-p[0])*ky,L2=vx*vx+vy*vy;
 const t=L2>0?Math.min(1,Math.max(0,-(px*vx+py*vy)/L2)):0,d=Math.hypot(px+vx*t,py+vy*t);
 if(!best||d<best.d)best={e,d,pos:e.cum[i]+(e.cum[i+1]-e.cum[i])*t,ll:[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]};
 }
+if(best&&best.d<8000)out.push(best);
 }
-return best&&best.d<8000?best:null;
+out.sort((x,y)=>x.d-y.d);
+return out.length?out.filter(c=>c.d<=Math.max(700,out[0].d*2.5+300)).slice(0,max||8):[];
 }
 
 /* 道の一部（a から s0〜s1 メートル）の形。back なら逆向きに並べる */
@@ -112,19 +117,27 @@ return back?out.reverse():out;
 }
 
 /* 道順を探す。opt.lambda が大きいほど、通信の弱い道を強く避ける */
-async function search(sa,sb,opt){
-const lam=opt.lambda||0,dep=opt.depart||0,meet=opt.meetings||[],rule=opt.tunnel||'std',tgt=sb.ll,VM=110/3.6;
+async function search(SA,SB,opt){
+if(!Array.isArray(SA))SA=[SA];if(!Array.isArray(SB))SB=[SB];
+if(!SA.length||!SB.length)return null;
+const lam=opt.lambda||0,dep=opt.depart||0,meet=opt.meetings||[],rule=opt.tunnel||'std',tgt=SB[0].ll,VM=110/3.6;
+const ACC=15/3.6;                                // 出発地・目的地と大きな道のあいだは、時速15kmで進むとみなす
+const slack=Math.max(...SB.map(c=>distM(c.ll,tgt)));
 const mult=c=>{let m=.25;for(const x of meet)if(c>=x.s&&c<x.e)m=Math.max(m,x.imp?30:10);return m};
-const wf=e=>(e.f&F_TUNNEL)&&rule!=='off'?((rule==='strict'||(e.f&7)!==0)?1:.3):e.fb+e.fw*.3+e.fn*.2;
+const wf=e=>(e.f&F_TUNNEL)&&rule!=='off'?((rule==='strict'||!fast(e))?1:.3):e.fb+e.fw*.3+e.fn*.2;
 // 道1本ぶんの [かかる秒, 重さ]。信号などの分として、高速道路以外は1本あたり5秒を足す
 const cost=(e,frac,el)=>{const t=e.len*frac/(e.spd/3.6)+((e.f&7)===0?0:5*frac);return[t,t+lam*t*wf(e)*mult(dep+(el+t/2)/60)]};
 const L=new Map(),heap=new Heap();
-const relax=(u,g,el,prev,ref)=>{const l=L.get(u);if(l&&l.g<=g)return;L.set(u,{g,el,prev,ref,done:false});heap.push(g+distM(nodeLL.get(u),tgt)/VM,u)};
-const se=sa.e,te=sb.e,fs=sa.pos/se.len,ft=sb.pos/te.len;
-let best=null;                                   // {g, el, node(-1ならそのまま同じ道の上), dir}
-if(se===te&&(ft>=fs||!(se.f&F_ONEWAY))){const c=cost(se,Math.abs(ft-fs),0);best={g:c[1],el:c[0],node:-1}}
-{const c=cost(se,1-fs,0);relax(se.b,c[1],c[0],-1,{e:se,fwd:true})}
-if(!(se.f&F_ONEWAY)){const c=cost(se,fs,0);relax(se.a,c[1],c[0],-1,{e:se,fwd:false})}
+const relax=(u,g,el,prev,ref,src)=>{const l=L.get(u);if(l&&l.g<=g)return;L.set(u,{g,el,prev,ref,src,done:false});heap.push(g+Math.max(0,distM(nodeLL.get(u),tgt)-slack)/VM,u)};
+const goal=new Map(),addGoal=(n,o)=>{if(!goal.has(n))goal.set(n,[]);goal.get(n).push(o)};
+for(const sb of SB){const te=sb.e,ft=sb.pos/te.len,acc=sb.d/ACC;addGoal(te.a,{sb,fwd:true,frac:ft,acc});if(!(te.f&F_ONEWAY))addGoal(te.b,{sb,fwd:false,frac:1-ft,acc})}
+let best=null;                                   // {g, el, node(-1なら出発と同じ道の上), fwd, sa, sb}
+for(const sa of SA){
+const se=sa.e,fs=sa.pos/se.len,acc=sa.d/ACC;
+for(const sb of SB)if(sb.e===se){const ft=sb.pos/se.len;if(ft>=fs||!(se.f&F_ONEWAY)){const c=cost(se,Math.abs(ft-fs),acc),g=acc+c[1]+sb.d/ACC;if(!best||g<best.g)best={g,el:acc+c[0]+sb.d/ACC,node:-1,sa,sb}}}
+{const c=cost(se,1-fs,acc);relax(se.b,acc+c[1],acc+c[0],-1,{e:se,fwd:true},sa)}
+if(!(se.f&F_ONEWAY)){const c=cost(se,fs,acc);relax(se.a,acc+c[1],acc+c[0],-1,{e:se,fwd:false},sa)}
+}
 let pops=0;
 while(heap.size){
 const [f,u]=heap.pop(),l=L.get(u);
@@ -132,8 +145,8 @@ if(l.done)continue;
 if(best&&f>=best.g)break;
 l.done=true;
 if(++pops>1500000)return null;
-if(u===te.a){const c=cost(te,ft,l.el);if(!best||l.g+c[1]<best.g)best={g:l.g+c[1],el:l.el+c[0],node:u,fwd:true}}
-if(u===te.b&&!(te.f&F_ONEWAY)){const c=cost(te,1-ft,l.el);if(!best||l.g+c[1]<best.g)best={g:l.g+c[1],el:l.el+c[0],node:u,fwd:false}}
+const gs=goal.get(u);
+if(gs)for(const o of gs){const c=cost(o.sb.e,o.frac,l.el),g=l.g+c[1]+o.acc;if(!best||g<best.g)best={g,el:l.el+c[0]+o.acc,node:u,fwd:o.fwd,sb:o.sb}}
 const [tx,ty]=txy(nodeLL.get(u)),k=tx+'_'+ty;
 if(!loaded.has(k)){
 for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++)if(dx||dy)loadTile((tx+dx)+'_'+(ty+dy));   // となりのマスも先に読み始めておく
@@ -142,26 +155,28 @@ await loadTile(k);
 const inB=l.ref.fwd?l.ref.e.b1:(l.ref.e.b0+180)%360;
 for(const r of adj.get(u)||[]){
 if(r.e===l.ref.e)continue;                       // 同じ道をすぐ引き返さない
+if(opt.noFast&&fast(r.e))continue;               // 高速道路を使わない道を探すとき
 const v=r.fwd?r.e.b:r.e.a;if(v===u)continue;
-const d=angDiff(inB,r.fwd?r.e.b0:(r.e.b1+180)%360),pen=d>150?40:d>60?8:0,c=cost(r.e,1,l.el+pen);
-relax(v,l.g+pen+c[1],l.el+pen+c[0],u,r);
+const d=angDiff(inB,r.fwd?r.e.b0:(r.e.b1+180)%360),pen=d>150?150:d>60?8:0,c=cost(r.e,1,l.el+pen);   // 交差点での折り返し（Uターン）は強く避ける
+relax(v,l.g+pen+c[1],l.el+pen+c[0],u,r,l.src);
 }
 }
 if(!best)return null;
 // たどった道を、出発側から順に並べ直す
-const segs=[];
-if(best.node<0)segs.push({e:se,s0:Math.min(sa.pos,sb.pos),s1:Math.max(sa.pos,sb.pos),back:ft<fs});
+const segs=[];let sa,sb=best.sb;
+if(best.node<0){sa=best.sa;segs.push({e:sa.e,s0:Math.min(sa.pos,sb.pos),s1:Math.max(sa.pos,sb.pos),back:sb.pos<sa.pos})}
 else{
+const te=sb.e;
 segs.push(best.fwd?{e:te,s0:0,s1:sb.pos,back:false}:{e:te,s0:sb.pos,s1:te.len,back:true});
 let u=best.node;
-for(;;){const l=L.get(u);if(l.prev<0){segs.push(l.ref.fwd?{e:se,s0:sa.pos,s1:se.len,back:false}:{e:se,s0:0,s1:sa.pos,back:true});break}
+for(;;){const l=L.get(u);if(l.prev<0){sa=l.src;segs.push(l.ref.fwd?{e:sa.e,s0:sa.pos,s1:sa.e.len,back:false}:{e:sa.e,s0:0,s1:sa.pos,back:true});break}
 segs.push({e:l.ref.e,s0:0,s1:l.ref.e.len,back:!l.ref.fwd});u=l.prev}
 segs.reverse();
 }
 const pts=[];let D=0;
 for(const s of segs){const g=slice(s.e,s.s0,s.s1,s.back);s.d0=D;D+=s.s1-s.s0;for(const p of g){const q=pts[pts.length-1];if(!q||q[0]!==p[0]||q[1]!==p[1])pts.push(p)}}
 const by=new Map();for(const s of segs)if(s.e.name)by.set(s.e.name,(by.get(s.e.name)||0)+s.s1-s.s0);
-return{segs,pts,D,T:best.el,cost:best.g,lambda:lam,pops,
+return{segs,pts,D,T:best.el,cost:best.g,lambda:lam,noFast:!!opt.noFast,pops,sa,sb,
 key:segs.map(s=>s.e.a+(s.back?'<':'>')+s.e.b+':'+s.e.len).join('|'),
 roads:[...by].filter(r=>r[1]>=D*.08).sort((x,y)=>y[1]-x[1]).slice(0,2).map(r=>r[0])};
 }
@@ -171,25 +186,37 @@ roads:[...by].filter(r=>r[1]>=D*.08).sort((x,y)=>y[1]-x[1]).slice(0,2).map(r=>r[
 function vias(path,max){
 const D=path.D,S=Math.min(30000,Math.max(1200,D/(max||40))),cand=[];
 for(const s of path.segs){
+if(s.e.f&F_LINK)continue;                          // 出入口や連絡路には置かない（道順サービスが迷いやすい）
 const e=s.e,n=e.pts.length,add=(dm,ll,i)=>{
 if(dm<s.s0+60||dm>s.s1-60||dm<60||dm>e.len-60)return;
 const p=e.pts[Math.max(0,i-1)],q=e.pts[Math.min(n-1,i+1)],b=s.back?brg(q,p):brg(p,q);
-cand.push({ll,b:Math.round(b),d:s.d0+(s.back?s.s1-dm:dm-s.s0),soft:!!(e.f&(F_LINK|F_TUNNEL))});
+cand.push({ll,b:Math.round(b),d:s.d0+(s.back?s.s1-dm:dm-s.s0),soft:!!(e.f&F_TUNNEL)});
 };
 if(n>2)for(let i=1;i<n-1;i++)add(e.cum[i],e.pts[i],i);
-else if(e.len>=200){const m=e.len/2;if(m>=s.s0+60&&m<=s.s1-60)cand.push({ll:at(e,m),b:Math.round(s.back?brg(e.pts[1],e.pts[0]):brg(e.pts[0],e.pts[1])),d:s.d0+(s.back?s.s1-m:m-s.s0),soft:!!(e.f&(F_LINK|F_TUNNEL)),mid:true})}
+else if(e.len>=200){const m=e.len/2;if(m>=s.s0+60&&m<=s.s1-60)cand.push({ll:at(e,m),b:Math.round(s.back?brg(e.pts[1],e.pts[0]):brg(e.pts[0],e.pts[1])),d:s.d0+(s.back?s.s1-m:m-s.s0),soft:!!(e.f&F_TUNNEL),mid:true})}
 }
 cand.sort((x,y)=>x.d-y.d);
-const out=[];let next=Math.min(S,Math.max(250,D*.08));
-while(next<D-200){
+const out=[],tail=Math.min(700,D*.15);         // 目的地の手前は道順サービスにまかせる
+let next=Math.min(S,Math.max(250,D*.08));
+while(next<D-tail){
 let pick=null,ps=1e18;
-for(const c of cand){if(c.d<next-S*.45||c.d>D-150)continue;if(c.d>next+S*.45)break;const sc=Math.abs(c.d-next)+(c.soft?S*.3:0)+(c.mid?S*.1:0);if(sc<ps){ps=sc;pick=c}}
+for(const c of cand){if(c.d<next-S*.45||c.d>D-tail)continue;if(c.d>next+S*.45)break;const sc=Math.abs(c.d-next)+(c.soft?S*.3:0)+(c.mid?S*.1:0);if(sc<ps){ps=sc;pick=c}}
 if(pick&&(!out.length||pick.d>out[out.length-1].d+200)){out.push(pick);next=pick.d+S}else next+=S*.5;
 }
 return out;
 }
 
-return{init,snap,prefetch,search,vias,stats:()=>({tiles:loaded.size,nodes:nodeLL.size,index})};
+/* ルートが通るあたりのトンネル（大きな道の分）を、地図から取り出す。lines：ルートごとの点の列 */
+async function tunnels(lines){
+const keys=new Set();
+for(const pts of lines)for(let i=0;i<pts.length;i++)keys.add(tkey(pts[i]));
+await Promise.all([...keys].map(loadTile));
+const out=[],seen=new Set();
+for(const k of keys)for(const e of tileEdges.get(k)||[])if((e.f&F_TUNNEL)&&!seen.has(e)){seen.add(e);out.push({name:e.name,mw:fast(e),pts:e.pts})}
+return out;
+}
+
+return{init,snap,prefetch,search,vias,tunnels,stats:()=>({tiles:loaded.size,nodes:nodeLL.size,index})};
 }
 const api={create,distM,brg};
 if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.TsRouter=api;
