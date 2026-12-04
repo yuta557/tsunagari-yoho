@@ -9,9 +9,9 @@
 --bg:light-dark(#edf4fc,#0c1422);--card:light-dark(#ffffff,#141f33);--ink:light-dark(#12305c,#e6eefb);--sub:light-dark(#566b88,#9db0cb);
 --line:light-dark(#d5e3f4,#27374f);--panel:light-dark(#f2f7fd,#1a2840);
 --acc:light-dark(#1b74dc,#62a6ff);--acc2:light-dark(#0f5fc4,#3f8df0);--on:light-dark(#ffffff,#0c1422);
---ok:light-dark(#2fb37f,#3ccf9c);--warn:light-dark(#f08a00,#f5b93a);--bad:light-dark(#e8502f,#ff7355);--na:light-dark(#9aa8ba,#5d6c82);
---ok-t:light-dark(#0f7d58,#5fe0b3);--warn-t:light-dark(#c45500,#ffcb5c);--bad-t:light-dark(#c8371a,#ff8f77);--na-t:light-dark(#566b88,#9db0cb);
---ok-b:light-dark(#e3f6ee,#12352b);--warn-b:light-dark(#fff8ec,#3a2c0c);--bad-b:light-dark(#fde5de,#40170f);
+--ok:light-dark(#2fb37f,#3ccf9c);--warn:light-dark(#f5a531,#f5b93a);--bad:light-dark(#e8502f,#ff7355);--na:light-dark(#9aa8ba,#5d6c82);
+--ok-t:light-dark(#0f7d58,#5fe0b3);--warn-t:light-dark(#c27420,#ffcb5c);--bad-t:light-dark(#c8371a,#ff8f77);--na-t:light-dark(#566b88,#9db0cb);
+--ok-b:light-dark(#e3f6ee,#12352b);--warn-b:light-dark(#fef2dc,#3a2c0c);--bad-b:light-dark(#fde5de,#40170f);
 --shadow:0 1px 2px rgba(18,48,92,.04),0 8px 24px rgba(18,48,92,.07);
 --head:"Zen Maru Gothic","Noto Sans JP",system-ui,sans-serif}
 *{box-sizing:border-box;min-width:0}
@@ -197,7 +197,7 @@ em.pr.p2{background:var(--acc);color:var(--on)}em.pr.p0{border-color:var(--line)
 .track.tap{cursor:pointer}
 .tltip{position:absolute;z-index:5;padding:6px 12px;border-radius:10px;font-size:14px;font-weight:700;white-space:nowrap;background:var(--ink);color:var(--card);box-shadow:0 4px 14px rgb(0 0 0/.18);pointer-events:none}
 .tltip.bad{background:var(--bad-t)}.tltip.warn{background:var(--warn-t)}
-.tl:empty,.axis:empty,.ovhead:empty{display:none}
+.tl:empty,.axis:empty,.ovhead:empty,.tlleg:empty{display:none}
 .tl .lab{font-size:13px;color:var(--sub);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tl .track+.lab{margin-top:6px}
 .track{position:relative;height:20px;background:var(--panel);border-radius:999px;overflow:hidden}
@@ -205,7 +205,18 @@ em.pr.p2{background:var(--acc);color:var(--on)}em.pr.p0{border-color:var(--line)
 .mt{position:absolute;top:3px;bottom:3px;border-radius:999px;background:color-mix(in srgb,var(--acc) 26%,transparent);border:1.5px solid var(--acc)}
 .mt.imp{background:color-mix(in srgb,var(--acc) 55%,transparent)}
 .hit{position:absolute;top:0;bottom:0}
-.axis{position:relative;height:20px;margin-top:-8px;font-size:12.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.axis{position:relative;height:26px;margin-top:-6px;font-size:12.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.axis span{padding-top:9px}.axis span::before{content:"";position:absolute;left:50%;top:0;height:6px;border-left:1px solid var(--line)}
+.mlane{position:relative;margin-bottom:6px}
+.mbar{position:absolute;height:10px;padding:0;border:0;border-radius:999px;background:color-mix(in srgb,var(--acc) 55%,transparent);cursor:pointer}
+.mbar.hi{background:var(--acc)}.mbar.lo{background:color-mix(in srgb,var(--acc) 30%,transparent)}
+.mbar::after{content:"";position:absolute;inset:-12px 0}
+.rbar{height:26px}
+.rbar .blk+.blk{box-shadow:inset 2px 0 0 var(--card)}
+.tlleg{display:flex;flex-wrap:wrap;justify-content:center;gap:6px 18px;font-size:13px;color:var(--sub)}
+.tlleg span{display:flex;align-items:center;gap:6px}
+.tlleg .dot{width:12px;height:12px;border-radius:50%;display:inline-block}
+.tlleg .dot.mt{position:static;border:0;background:var(--acc)}
 .axis span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 .list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
 .list li{background:var(--panel);border-radius:12px;padding:10px 12px;border-left:4px solid var(--warn);font-size:15px}
@@ -313,7 +324,7 @@ dialog.sheet::backdrop{background:rgba(12,24,48,.48)}
 .seginfo .leaflet-popup-content{margin:10px 26px 10px 14px;font:500 13.5px/1.6 "Noto Sans JP",sans-serif}
 .seginfo b{font-weight:700;font-size:15px}
 .seginfo .lv{font-weight:700}
-.seginfo .lv.ok{color:#0f7d58}.seginfo .lv.warn{color:#c45500}.seginfo .lv.bad{color:#c8371a}.seginfo .lv.na{color:#566b88}
+.seginfo .lv.ok{color:#0f7d58}.seginfo .lv.warn{color:#c27420}.seginfo .lv.bad{color:#c8371a}.seginfo .lv.na{color:#566b88}
 .car{width:34px;height:34px;filter:drop-shadow(0 1px 3px rgba(0,0,0,.4))}
 .flagpin{display:block;filter:drop-shadow(0 1px 2px rgba(18,48,92,.35))}
 

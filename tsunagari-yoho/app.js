@@ -14,7 +14,7 @@ const bearing=(a,b)=>Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0]
 const clockNow=()=>{const n=new Date();return n.getHours()*60+n.getMinutes()+n.getSeconds()/60};
 const today=()=>{const n=new Date();return`${n.getFullYear()}-${n.getMonth()+1}-${n.getDate()}`};
 const LV={ok:'安定',warn:'不安定',bad:'止まりそう',na:'測定データなし'};
-const MC={ok:'#2fb37f',warn:'#f08a00',bad:'#e8502f',na:'#9aa8ba',acc:'#1b74dc',ink:'#12305c'};
+const MC={ok:'#2fb37f',warn:'#f5a531',bad:'#e8502f',na:'#9aa8ba',acc:'#1b74dc',ink:'#12305c'};
 const rname=i=>'ルート'+'ABCDEFGH'[i];
 // 所要時間の直し。道順サービス（OSRM）の時間は、一般道が速すぎ（信号や交差点をほとんど数えない）、高速道路が遅すぎる。
 // Googleマップの「渋滞なし」の時間と8本の道（宇治→奈良、宇治→神戸、品川→横浜、京都→大津、大阪→堺、名古屋→豊田、倉敷→藤沢など）でくらべ、
@@ -852,24 +852,28 @@ const a0=Math.min(cur.dep,...st.meetings.map(m=>m.s))-5,b0=Math.max(cur.arr,...s
 const step=[10,15,20,30,60,120,180].find(x=>(b0-a0)/x<=6)||240;let ax='';
 for(let m=Math.ceil(a0/step)*step;m<=b0;m+=step)ax+=`<span style="left:${pc(m)}%">${fmt(m)}</span>`;
 $('#axis').innerHTML=ax;
-let tl=`<div class="lab">移動（${fmt(cur.dep)}発 → ${fmt(cur.arr)}着）</div><div class="track">${cur.ev.map(e=>`<div class="blk l-${e.l}" style="left:${pc(e.a)}%;width:${(pc(e.b)-pc(e.a)).toFixed(2)}%"></div>`).join('')}</div>`;
-st.meetings.forEach(mt=>{
-tl+=`<div class="lab" title="${esc(mt.n)}">${esc(mt.n)}（${fmt(mt.s)}〜${fmt(mt.e)}）</div><div class="track"><div class="mt${mt.imp?' imp':''}" style="left:${pc(mt.s)}%;width:${(pc(mt.e)-pc(mt.s)).toFixed(2)}%"></div>${cur.conf.filter(c=>c.mt===mt).map(c=>`<div class="hit l-${c.ev.l}" style="left:${pc(c.a)}%;width:${Math.max(.6,pc(c.b)-pc(c.a)).toFixed(2)}%"></div>`).join('')}</div>`;
-});
+// 1本の帯：会議を上に並べ、その下に道の電波の色。細かすぎる切れ目は見やすくまとめる（櫛のようにならないように）
+const span=b0-a0,minW=span*.012,blocks=[];
+for(const e of cur.ev){const q=blocks[blocks.length-1];if(q&&q.l===e.l&&e.a-q.b<.3)q.b=Math.max(q.b,e.b);else blocks.push({a:e.a,b:e.b,l:e.l})}
+// 弱い区間どうしのあいだの短い「安定」（1分未満）は、弱い方にまとめる
+for(let k=1;k<blocks.length-1;k++){const g=blocks[k],p=blocks[k-1],n=blocks[k+1];if(g.l==='ok'&&g.b-g.a<1&&p.l!=='ok'&&n.l!=='ok'&&p.l!=='na'&&n.l!=='na'){p.b=n.b;if(n.l==='bad')p.l='bad';blocks.splice(k,2);k--}}
+for(let k=1;k<blocks.length;k++){const p=blocks[k-1],q=blocks[k];if(q.l===p.l){p.b=q.b;blocks.splice(k,1);k--}}
+const lanes=[];const mbars=[...st.meetings].sort((x,y)=>x.s-y.s).map(m=>{let L=lanes.findIndex(e=>e<=m.s);if(L<0){L=lanes.length;lanes.push(0)}lanes[L]=m.e;return{m,L}});
+let tl=`<div class="mlane" style="height:${Math.max(1,lanes.length)*14}px">${mbars.map(({m,L})=>`<button type="button" class="mbar${m.pr==='高'?' hi':m.pr==='低'?' lo':''}" style="left:${pc(m.s)}%;width:${(pc(m.e)-pc(m.s)).toFixed(2)}%;top:${L*14}px" data-mn="${st.meetings.indexOf(m)}" aria-label="${esc(m.n)} ${fmt(m.s)}から${fmt(m.e)}"></button>`).join('')}</div>`;
+tl+=`<div class="track rbar tap">${blocks.map(e=>{let a=e.a,b=e.b;if(b-a<minW&&e.l!=='ok'){const c=(a+b)/2;a=c-minW/2;b=c+minW/2}return`<div class="blk l-${e.l}" style="left:${pc(a)}%;width:${(pc(b)-pc(a)).toFixed(2)}%"></div>`}).join('')}</div>`;
+const hasNa=blocks.some(e=>e.l==='na');
 $('#tl').innerHTML=tl;
-// 色の帯を押すと、その弱い区間の時間だけを出す（となりあう弱い区間はひとまとめ）
-const tlRows=[runsOf(cur.ev),...st.meetings.map(confRuns)];
-$('#tl').querySelectorAll('.track').forEach((t,k)=>{if((tlRows[k]||[]).length)t.classList.add('tap')});
+$('#tlLeg').innerHTML=`<span><i class="dot mt"></i>予定</span><span><i class="dot l-ok"></i>安定</span><span><i class="dot l-warn"></i>不安定</span><span><i class="dot l-bad"></i>止まりそう</span>${hasNa?'<span><i class="dot l-na"></i>データなし</span>':''}`;
+// 帯を押すと、その弱い区間の時間だけ。会議の帯を押すと、会議の名前と時間
+const wr=runsOf(cur.ev);
 $('#tl').onclick=e=>{const box=$('#tl'),old=box.querySelector('.tltip');if(old)old.remove();
-const tr=e.target.closest('.track');if(!tr)return;
-const k=[...box.querySelectorAll('.track')].indexOf(tr),rr=tr.getBoundingClientRect(),x=Math.min(1,Math.max(0,(e.clientX-rr.left)/rr.width)),m=a0+x*(b0-a0);
-let hit=null,bd=1e9;for(const r of tlRows[k]||[]){const d=m<r.a?r.a-m:m>r.b?m-r.b:0;if(d<bd){bd=d;hit=r}}
-if(!hit||bd>(b0-a0)*.04)return;
-const tip=document.createElement('div'),t1=fmt(hit.a),t2=fmt(hit.b);
-tip.className='tltip '+hit.l;tip.textContent=`${tspan(hit)}　${hit.l==='bad'?'止まりそう':'不安定'}`;
-box.appendChild(tip);
-const bw=box.clientWidth,cx=tr.offsetLeft+((Math.max(hit.a,a0)+Math.min(hit.b,b0))/2-a0)/(b0-a0)*tr.offsetWidth,w=tip.offsetWidth;
-tip.style.left=Math.min(bw-w,Math.max(0,cx-w/2))+'px';tip.style.top=(tr.offsetTop-tip.offsetHeight-6)+'px'};
+const mb=e.target.closest('.mbar'),tr=e.target.closest('.rbar');if(!mb&&!tr)return;
+const el=mb||tr,rr=el.getBoundingClientRect(),br=box.getBoundingClientRect();let txt,cls='',cx;
+if(mb){const m=st.meetings[+mb.dataset.mn];txt=`${m.n}　${fmt(m.s)}–${fmt(m.e)}`;cx=rr.left-br.left+rr.width/2}
+else{const m=a0+Math.min(1,Math.max(0,(e.clientX-rr.left)/rr.width))*span;let hit=null,bd=1e9;for(const r of wr){const d=m<r.a?r.a-m:m>r.b?m-r.b:0;if(d<bd){bd=d;hit=r}}
+if(!hit||bd>span*.04)return;txt=`${tspan(hit)}　${hit.l==='bad'?'止まりそう':'不安定'}`;cls=hit.l;cx=rr.left-br.left+((Math.max(hit.a,a0)+Math.min(hit.b,b0))/2-a0)/span*rr.width}
+const tip=document.createElement('div');tip.className='tltip '+cls;tip.textContent=txt;box.appendChild(tip);
+const w=tip.offsetWidth;tip.style.left=Math.min(box.clientWidth-w,Math.max(0,cx-w/2))+'px';tip.style.top=(rr.top-br.top-tip.offsetHeight-6)+'px'};
 drawMap();
 }
 function renderMeetings(){
