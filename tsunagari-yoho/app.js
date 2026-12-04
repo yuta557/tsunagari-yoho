@@ -450,7 +450,11 @@ drawMeetings(nav.on?clock()-nav.tp/60:st.depart);
 /* ---------- 計画の画面 ---------- */
 function render(){
 $('#dep').value=fmt2(st.depart);$('#dl').value=fmt2(st.deadline);$('#tunnelRule').value=st.tunnel;$('#allow').value=String(st.allow);
-$('#gmap').href=`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from)}&destination=${encodeURIComponent(st.to)}&travelmode=driving`;
+// Googleマップには出発地と目的地だけでなく、選んでいる道の上の点も「通過点」として渡す（渡さないと、Googleが自分で選んだ別の道になる）。
+// 通過点の数はGoogle側の決まりで、スマホのブラウザは3か所、それ以外は9か所まで
+{const A=routes[sel],n=window.matchMedia&&matchMedia('(pointer:coarse)').matches?3:9,wp=[];
+if(A&&A.D>2000)for(let k=1;k<=n;k++){const d=A.D*k/(n+1);let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll[0].toFixed(5)+','+A.P[i].ll[1].toFixed(5))}
+$('#gmap').href=`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from)}&destination=${encodeURIComponent(st.to)}&travelmode=driving`+(wp.length?'&waypoints='+encodeURIComponent(wp.join('|')):'');}
 $('#actions').hidden=!routes.length;
 if(!routes.length||nav.on)return;
 const plans=routes.map((_,i)=>plan(i,st.depart)),best=bestRoute(st.depart),calm=plans.findIndex(p=>!p.stall);   // calm：会議中にまったく止まらない道のうち、いちばん速い道（routes は速い順）
@@ -459,9 +463,12 @@ const p=plans[i],w=p.conf.some(c=>c.ev.l==='bad')?'bad':p.conf.length?'warn':'ok
 return`<button type="button" data-i="${i}" aria-pressed="${i===sel}"><b>${rname(i)}</b>${A.T===Tfast?'<em class="fast">最速</em>':''}${i===calm?'<em class="calm">会議中に止まらない</em>':''}${i===best?'<em>通信でおすすめ</em>':''}<small>約${Math.round(A.T/60)}分${ex>0?`（+${ex}分）`:''}・${(A.D/1000).toFixed(1)}km${A.own?(A.noFast?'・高速を使わない道':A.lam?'・通信を考えて探した道':'・大きな道だけで最速'):A.via?'・回り道':''}</small>${A.roads.length?`<small>${esc(A.roads.join('・'))} 経由</small>`:''}<small><i class="dot l-${w}"></i>${w==='ok'?'会議中は安定':w==='warn'?`会議中に不安定 ${durTxt(inM)}`:`会議中に止まりそう ${durTxt(badM)}${inM-badM>.15?`・不安定 ${durTxt(inM-badM)}`:''}`}</small><small>会議の外もふくめた弱い区間：${wk<.15?'なし':durTxt(wk)}</small></button>`;
 }).join('');
 {const c=$('#routes'),b=c.querySelector('[aria-pressed=true]');if(b&&c.scrollWidth>c.clientWidth)c.scrollLeft=Math.max(0,b.offsetLeft-c.offsetLeft-12)}
-const cur=plans[sel],imp=cur.conf.filter(c=>c.mt.imp),bad=imp.filter(c=>c.ev.l==='bad'),badMin=bad.reduce((s,c)=>s+c.b-c.a,0);
+const cur=plans[sel],bad=cur.conf.filter(c=>c.ev.l==='bad');
+// 見出し：会議ごとに「止まりそう」な時間を合計し、重要な会議を先に出す。ほかの会議にもあれば合計も添える（チップの数字と食い違わないように）
+const perM=new Map();for(const c of bad)perM.set(c.mt,(perM.get(c.mt)||0)+c.b-c.a);
+const stalls=[...perM].map(([mt,m])=>({mt,m})).filter(x=>x.m>.02).sort((x,y)=>(y.mt.imp?1:0)-(x.mt.imp?1:0)||x.mt.s-y.mt.s);
 const v=$('#verdict');
-if(bad.length){v.className='verdict bad';v.innerHTML=`<div class="big">${esc(bad[0].mt.n)}の途中で、${durTxt(badMin)}止まりそうです</div>`}
+if(stalls.length){v.className='verdict bad';v.innerHTML=`<div class="big">${esc(stalls[0].mt.n)}の途中で、${durTxt(stalls[0].m)}止まりそうです</div>`+(stalls.length>1?`<div class="meta">ほかの会議もふくめると、会議中に止まりそうな時間は合計${durTxt(stalls.reduce((s,x)=>s+x.m,0))}です</div>`:'')}
 else if(cur.conf.length){v.className='verdict warn';v.innerHTML='<div class="big">会議中に不安定な時間があります</div>'}
 else{v.className='verdict ok';v.innerHTML='<div class="big">会議中はずっと安定しそうです</div>'}
 const q={m:0,e:0,n:0},SP=routes[sel].P;SP.forEach((p,i)=>{if(i)q[p.tile?'m':p.est?'e':'n']+=p.t-SP[i-1].t});
@@ -477,7 +484,18 @@ let cmp='';
 if(fi>=0&&sel!==fi){const x=diff(plans[fi],cur);if(x)cmp=`最速の${rname(fi)}と比べると、${longer(sel)}、${x}。`}
 else if(best!==sel){const x=diff(cur,plans[best]);if(x)cmp=`「通信でおすすめ」の${rname(best)}にすると、${longer(best)}、${x}。`}
 if(cmp)v.innerHTML+=`<div class="meta cmp">${cmp}</div>`;
-$('#conf').innerHTML=cur.conf.length?cur.conf.map(c=>`<li class="${c.ev.l}"><span class="t">${fmt(c.a)}–${fmt(c.b)}</span>　${esc(c.mt.n)}${c.mt.imp?'（重要）':''}<br>${esc(c.ev.tn?c.ev.why:'通信の弱い区間（'+c.ev.why+(c.ev.ne>c.ev.n/2?'・近くの実測から推定':'')+'）')}：${LV[c.ev.l]}</li>`).join(''):'<li class="ok">重なっているところはありません</li>';
+// 会議と重なるところ：同じ会議の中で、間が2分半以内の弱い区間は1つにまとめて見せる
+const groups=[];
+for(const c of [...cur.conf].sort((x,y)=>x.a-y.a)){
+const g=groups[groups.length-1];
+if(g&&g.mt===c.mt&&c.a-g.b<=2.5){g.b=Math.max(g.b,c.b);g.items.push(c)}else groups.push({mt:c.mt,a:c.a,b:c.b,items:[c]});
+}
+$('#conf').innerHTML=groups.length?groups.map(g=>{
+const sum=l=>g.items.reduce((s,c)=>s+(c.ev.l===l?c.b-c.a:0),0),bm=sum('bad'),wm=sum('warn'),why=[];
+for(const c of g.items)for(const w of(c.ev.tn?['トンネル'+(c.ev.why&&c.ev.why!=='トンネル'?`（${c.ev.why}）`:'')]:c.ev.why.split('・')))if(w&&!why.includes(w))why.push(w);
+if(g.items.some(c=>!c.ev.tn&&c.ev.ne>c.ev.n/2))why.push('一部は近くの実測から推定');
+return`<li class="${bm>.02?'bad':'warn'}"><span class="t">${fmt(g.a)}–${fmt(g.b)}</span>　${esc(g.mt.n)}${g.mt.imp?'（重要）':''}<br>${bm>.02?`止まりそう ${durTxt(bm)}`:''}${bm>.02&&wm>.02?'・':''}${wm>.02?`不安定 ${durTxt(wm)}`:''}${why.length?`（${esc(why.slice(0,4).join('・'))}）`:''}</li>`;
+}).join(''):'<li class="ok">重なっているところはありません</li>';
 const sg=suggest(cur);
 let sh=sg.map((o,k)=>{
 const parts=[];
