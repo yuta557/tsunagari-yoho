@@ -162,9 +162,16 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .verdict .meta{font-size:14px;color:var(--sub)}
 
 /* ---- 3: overlap with meetings ---- */
-.ovhead{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}
-.ovhead b{font:700 clamp(21px,2vw,25px)/1.2 var(--head);font-variant-numeric:tabular-nums;white-space:nowrap}
-.ovhead .who{flex-basis:100%;order:3;font-size:14px;color:var(--sub)}
+.ovhead{display:flex;flex-direction:column;gap:8px}
+.mtnote{display:flex;gap:8px;align-items:flex-start;margin:0;padding:10px 12px;border-radius:12px;background:var(--warn-b);color:var(--warn-t);font-size:14.5px;font-weight:700;line-height:1.6}
+.mtnote svg{flex:none;width:20px;height:20px;margin-top:2px}
+.mtrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px 12px;border-radius:12px;background:var(--panel);border-left:4px solid var(--ok)}
+.mtrow.warn{border-left-color:var(--warn)}.mtrow.bad{border-left-color:var(--bad)}
+.mtrow b{font:700 19px/1.3 var(--head);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mtrow .who{grid-column:1/-1;font-size:15px}
+.mtrow .who em{margin-left:8px;font-style:normal;font-size:12px;font-weight:700;padding:1px 8px;border-radius:999px;border:1px solid var(--acc);color:var(--acc)}
+.mtrow small{grid-column:1/-1;font-size:13px;line-height:1.6;color:var(--sub)}
+.mtrow.bad small,.mtrow.warn small{color:var(--ink)}
 .chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-size:13.5px;font-weight:700;white-space:nowrap}
 .chip svg{width:16px;height:16px}
 .chip.ok{background:var(--ok-b);color:var(--ok-t)}.chip.warn{background:var(--warn-b);color:var(--warn-t)}.chip.bad{background:var(--bad-b);color:var(--bad-t)}.chip.na{background:var(--panel);color:var(--sub)}
@@ -229,6 +236,11 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .ol span{font-size:14px;color:var(--sub)}
 .ol button{align-self:flex-end;margin-top:6px;min-height:40px;padding:6px 18px}
 .ib{display:inline-block}
+.mv{display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:12px;background:var(--panel)}
+.mv>span{font-size:14px;color:var(--sub)}
+.mvb{display:flex;flex-wrap:wrap;gap:8px;margin-top:2px}
+.mvb .outline{flex:1 1 150px;width:auto;flex-direction:column;gap:0;min-height:48px;padding:6px 12px;line-height:1.35}
+.mvb .outline small{font-size:12px;font-weight:500;color:var(--sub)}
 .sep{width:100%;border:0;border-top:1px solid var(--line);margin:4px 0}
 .go svg,.outline svg{flex:none;width:20px;height:20px}
 .tip{font-size:15px;color:var(--sub);margin:0}
