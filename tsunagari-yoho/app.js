@@ -14,7 +14,7 @@ const bearing=(a,b)=>Math.atan2((b[1]-a[1])*Math.cos(a[0]*Math.PI/180),b[0]-a[0]
 const clockNow=()=>{const n=new Date();return n.getHours()*60+n.getMinutes()+n.getSeconds()/60};
 const today=()=>{const n=new Date();return`${n.getFullYear()}-${n.getMonth()+1}-${n.getDate()}`};
 const LV={ok:'安定',warn:'不安定',bad:'止まりそう',na:'測定データなし'};
-const MC={ok:'#2fb37f',warn:'#f2a516',bad:'#e8502f',na:'#9aa8ba',acc:'#1b74dc',ink:'#12305c'};
+const MC={ok:'#2fb37f',warn:'#f08a00',bad:'#e8502f',na:'#9aa8ba',acc:'#1b74dc',ink:'#12305c'};
 const rname=i=>'ルート'+'ABCDEFGH'[i];
 // 所要時間の直し。道順サービス（OSRM）の時間は、一般道が速すぎ（信号や交差点をほとんど数えない）、高速道路が遅すぎる。
 // Googleマップの「渋滞なし」の時間と8本の道（宇治→奈良、宇治→神戸、品川→横浜、京都→大津、大阪→堺、名古屋→豊田、倉敷→藤沢など）でくらべ、
@@ -753,13 +753,13 @@ const ms=st.meetings.filter(m=>m.e>cur.dep&&m.s<cur.arr).sort((x,y)=>x.s-y.s);
 const mstat=new Map(ms.map(m=>{const c=weakOf(cur,m);return[m,Object.assign(c,{l:c.b>.02?'bad':c.w>.02?'warn':'ok',avoid:canAvoid(m)})]}));
 // 会議を1件ずつなら安定させられても、全部を同時に安定させる道と出発時刻があるとは限らない
 // 弱い区間を時間順にまとめる（となりあう区間はひとつに）。会議の行とタイムラインで使う
-const runsOf=list=>{const r=[];for(const e of list.filter(e=>e.l==='warn'||e.l==='bad').sort((x,y)=>x.a-y.a)){const q=r[r.length-1];if(q&&e.a-q.b<.5){q.b=Math.max(q.b,e.b);if(e.l==='bad')q.l='bad'}else r.push({a:e.a,b:e.b,l:e.l})}return r};
+const runsOf=list=>{const r=[];for(const e of list.filter(e=>e.l==='warn'||e.l==='bad').sort((x,y)=>x.a-y.a)){const q=r[r.length-1];if(q&&q.l===e.l&&e.a-q.b<.5){q.b=Math.max(q.b,e.b)}else r.push({a:e.a,b:e.b,l:e.l})}return r};
 const confRuns=m=>runsOf(cur.conf.filter(c=>c.mt===m).map(c=>({a:c.a,b:c.b,l:c.ev.l}))),tspan=r=>{const t1=fmt(r.a),t2=fmt(r.b);return t1===t2?t1+'ごろ':t1+'–'+t2};
 const allOk=cands.some(p=>ms.every(m=>weakOf(p,m).t<.02)),weakN=ms.filter(m=>mstat.get(m).l!=='ok').length;
 {const top=[...groups].sort((x,y)=>(y.bad?1:0)-(x.bad?1:0)||prk(y.mt)-prk(x.mt)||(y.b-y.a)-(x.b-x.a))[0];
 const warnIc='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2 2.6 19.4a1 1 0 0 0 .87 1.5h17.06a1 1 0 0 0 .87-1.5z" fill="currentColor"/><path d="M12 9.5v5" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="17.6" r="1.3" fill="#fff"/></svg>';
 const chipOf=x=>x.l==='ok'?'<span class="chip ok">安定</span>':`<span class="chip ${x.l}">${warnIc}${x.l==='bad'?`止まりそう ${durTxt(x.b)}`:`不安定 ${durTxt(x.w)}`}</span>`;
-$('#ovHead').innerHTML=ms.length?(weakN&&ms.length>1&&!allOk?`<p class="mtnote">${warnIc}<span>移動中の会議${ms.length}件を全部安定させるルートと出発時刻は、見つかりませんでした。</span></p>`:'')+ms.map(m=>{const x=mstat.get(m);const rs=x.l==='ok'?[]:confRuns(m);return`<div class="mtrow ${x.l}${rs.length?' tap':''}"${rs.length?' role="button" tabindex="0" aria-expanded="false"':''}><b>${fmt(m.s)}–${fmt(m.e)}</b>${chipOf(x)}<span class="who">${esc(m.n)}${prTag(m)}</span>${rs.length?`<ul class="mtimes" hidden>${rs.map(r=>`<li class="${r.l}"><b>${tspan(r)}</b>${r.l==='bad'?'止まりそう':'不安定'}</li>`).join('')}</ul>`:''}${x.l==='ok'?'':`<small>${x.avoid?(allOk||ms.length<2?'ルートか出発時刻を変えれば、この会議は安定します。':'この会議だけなら、ルートか出発時刻を変えれば安定します。'):'どのルートでも、出発を前後にずらしても避けられません。時間の変更を検討してください。'}</small>`}</div>`}).join(''):'<span class="chip na">移動中の会議はありません</span>';
+$('#ovHead').innerHTML=ms.length?(weakN&&ms.length>1&&!allOk?`<p class="mtnote">${warnIc}<span>移動中の会議${ms.length}件を全部安定させるルートと出発時刻は、見つかりませんでした。</span></p>`:'')+ms.map(m=>{const x=mstat.get(m);const rs=x.l==='ok'?[]:confRuns(m),adv=x.avoid?(allOk||ms.length<2?'ルートか出発時刻を変えれば、この会議は安定します。':'この会議だけなら、ルートか出発時刻を変えれば安定します。'):'どのルートでも、出発を前後にずらしても避けられません。時間の変更を検討してください。';return`<div class="mtrow ${x.l}${rs.length?' tap':''}"${rs.length?' role="button" tabindex="0" aria-expanded="false"':''}><b>${fmt(m.s)}–${fmt(m.e)}</b>${chipOf(x)}<span class="who">${esc(m.n)}${prTag(m)}</span>${rs.length?`<div class="mtimes" hidden><p class="mth"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10v4M9.5 7v10M14 4v16M18.5 8v8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>この時間帯に予測される通信状況</p><ul>${rs.map(r=>`<li class="${r.l}"><b>${tspan(r)}</b><span class="chip ${r.l}">${warnIc}${r.l==='bad'?'止まりそう':'不安定'}</span></li>`).join('')}</ul><p class="mtinfo">${IC.info}<span>${adv}</span></p><span class="mtclose">閉じる</span></div>`:''}${x.l==='ok'?'':`<small>${adv}</small>`}</div>`}).join(''):'<span class="chip na">移動中の会議はありません</span>';
 hot=null;
 if(top){const lv=top.bad?'bad':'warn',c=[...top.items].filter(c=>!top.bad||c.ev.l==='bad').sort((x,y)=>(y.b-y.a)-(x.b-x.a))[0];
 hot={l:lv,ll:posAt(routes[sel],((c.a+c.b)/2-cur.dep)*60),html:`<span class="ci" style="color:${MC[lv]}">${warnIc}</span><span><b>${fmt(c.a)}ごろ</b>　${esc(top.mt.n)}の途中<br>この区間は通信が${top.bad?'止まりそう':'不安定'}です</span>`}}
