@@ -634,8 +634,8 @@ let a=s0,b=s0;while(a>0&&P[a-1].l===l)a--;while(b<P.length-1&&P[b].l===l)b++;
 const d0=nav.on?clock()-nav.tp/60:st.depart,ta=d0+P[a].t/60,tb=d0+P[b].t/60,dur=tb-ta,why=[];
 let est=false;
 for(let k=a;k<b||k===a;k++){if(P[k].es)est=true;for(const w of(P[k].tn?['トンネル'+(P[k].why&&P[k].why!=='トンネル'?`（${P[k].why}）`:'')]:String(P[k].why||'').split('・')))if(w&&!why.includes(w))why.push(w)}
-const mts=st.meetings.filter(m=>ta<m.e&&tb>m.s);
-const html=`<b>${dur<1?fmt(ta)+'ごろ':fmt(ta)+'〜'+fmt(tb)+'ごろ'}</b>（${durTxt(dur)}）に通ります<br><span class="lv ${l}">${LV[l]}</span>${(l==='bad'||l==='warn')&&why.length?'：'+esc(why.slice(0,4).join('・')):''}${est?'（近くの実測から推定）':''}<br>${mts.length?esc(mts.map(m=>m.n).join('・'))+'の途中です':'会議のない時間です'}`;
+const mts=st.meetings.filter(m=>ta<m.e&&tb>m.s),tunW=why.filter(w=>w.startsWith('トンネル'));   // 理由は、分かりやすいトンネルだけ出す（「上りが遅い」などの測定の話は出さない）
+const html=`<b>${dur<1?fmt(ta)+'ごろ':fmt(ta)+'〜'+fmt(tb)+'ごろ'}</b>（${durTxt(dur)}）に通ります<br><span class="lv ${l}">${LV[l]}</span>${(l==='bad'||l==='warn')&&tunW.length?'：'+esc(tunW.join('・')):''}${est?'（推定）':''}<br>${mts.length?esc(mts.map(m=>m.n).join('・'))+'の途中です':'会議のない時間です'}`;
 // 吹き出しが、地図の上に重ねたボタン（地図／航空写真）やナビの帯の下にもぐらないよう、そのぶんだけ地図をずらして開く
 const M=$('#map').getBoundingClientRect();let top=12,bot=12;
 if(nav.on){top=$('#navTop').offsetHeight+10;bot=$('#navBot').offsetHeight+10}
@@ -713,7 +713,7 @@ const A=routes[sel],P=A.P;
 drawSegs();
 // 押しやすいように、見えない太い線を道の上に重ねておく。押した場所にいちばん近い区間を調べて、通る時刻を出す
 const hit=hitLine=L.polyline(P.map(p=>p.ll),{color:'#000',weight:28,opacity:0}).bindTooltip('',{sticky:true}).addTo(routeLayer);
-hit.on('mousemove',e=>{const i=nearSeg(e.latlng);if(i<0)return;const p=P[i];hit.setTooltipContent(LV[p.l]+(p.l!=='na'&&p.why?'：'+esc(p.why):'')+(p.es?'（近くの実測から推定）':'')+'（押すと通る時刻）')});
+hit.on('mousemove',e=>{const i=nearSeg(e.latlng);if(i<0)return;const p=P[i];hit.setTooltipContent(LV[p.l]+(p.tn?'：トンネル':'')+(p.es?'（推定）':'')+'（押すと通る時刻）')});
 hit.on('click',e=>{hit.closeTooltip();const i=nearSeg(e.latlng);if(i>=0)segInfo(i,e.latlng)});
 drawMeetings(nav.on?clock()-nav.tp/60:st.depart);
 }
@@ -793,9 +793,8 @@ if(g&&g.mt===c.mt&&c.a-g.b<=2.5){g.b=Math.max(g.b,c.b);g.items.push(c)}else grou
 for(const g of groups){
 const sum=l=>g.items.reduce((s,c)=>s+(c.ev.l===l?c.b-c.a:0),0),bm=sum('bad'),wm=sum('warn'),why=[];
 for(const c of g.items)for(const w of(c.ev.tn?['トンネル'+(c.ev.why&&c.ev.why!=='トンネル'?`（${c.ev.why}）`:'')]:c.ev.why.split('・')))if(w&&!why.includes(w))why.push(w);
-if(g.items.some(c=>!c.ev.tn&&c.ev.ne>c.ev.n/2))why.push('一部は近くの実測から推定');
 g.bad=bm>.02;g.head=`${fmt(g.a)}–${fmt(g.b)}`;g.who=g.mt.n+`（優先 ${g.mt.pr||'中'}）`;
-g.what=(bm>.02?`止まりそう ${durTxt(bm)}`:'')+(bm>.02&&wm>.02?'・':'')+(wm>.02?`不安定 ${durTxt(wm)}`:'');g.why=why.slice(0,4).join('・');
+g.what=(bm>.02?`止まりそう ${durTxt(bm)}`:'')+(bm>.02&&wm>.02?'・':'')+(wm>.02?`不安定 ${durTxt(wm)}`:'');g.why=why.filter(w=>w.startsWith('トンネル')).slice(0,3).join('・');
 }
 // 会議ごとの見立て。ほかの道や出発時刻（20分早める〜15分遅らせる。到着が間に合うものだけ）にすれば避けられるかも調べる。
 // どの組み合わせでも弱い区間に重なる会議は「避けられない」として、時間の変更（リスケ）を案内する
