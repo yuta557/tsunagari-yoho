@@ -399,3 +399,4 @@ body.nav .leaflet-bottom{bottom:calc(var(--navb,250px) + 6px)}
 .qrbox svg{width:min(300px,70vw);height:auto;background:#fff;border-radius:12px}
 .qrroute{margin:0;font-weight:700;text-align:center}
 .qrnote{margin:0;text-align:center;font-size:14px;color:var(--sub)}
+.qrwait{margin:0;padding:60px 0;text-align:center;font-size:14px;color:var(--sub)}

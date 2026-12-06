@@ -98,7 +98,8 @@ geometry:{coordinates:coords},legs:[{annotation:{duration:dt,distance:dd},steps}
 function depISO(dep){
 const n=new Date(),d=new Date(n.getFullYear(),n.getMonth(),n.getDate(),0,0,0,0);
 d.setTime(d.getTime()+dep*60000);
-if(d.getTime()<n.getTime()-60000)return null;
+// 出発の時刻がもう過ぎているときは、来週の同じ曜日・同じ時刻で聞く（Googleは過去の時刻を受け付けない。いつもの混み方は曜日と時刻で決まるので、来週の同じ時刻で近い答えになる）
+if(d.getTime()<n.getTime()-60000)d.setTime(d.getTime()+7*86400000);
 if(d.getTime()<n.getTime()+60000)d.setTime(n.getTime()+60000);
 return d.toISOString();
 }
@@ -134,6 +135,20 @@ const j=await r.json();
 return(j.routes||[]).map(x=>({T:parseFloat(x.duration)||0,D:x.distanceMeters||0}));
 }
 
+// 立ち寄り先（スマホのGoogleマップに渡す点）を通ったときの、区間ごとの距離（m）を聞く。
+// 混雑を入れない聞き方なので安い料金の枠（Essentials）で済む
+async function legs(a,b,pts){
+if(!active||!can('routes'))return null;
+use('routes');
+const L=ll=>({location:{latLng:{latitude:ll[0],longitude:ll[1]}}});
+const body={origin:L(a),destination:L(b),travelMode:'DRIVE',routingPreference:'TRAFFIC_UNAWARE',intermediates:pts.map(L),languageCode:'ja',regionCode:'JP'};
+const r=await fetch('https://routes.googleapis.com/directions/v2:computeRoutes',{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':KEY,'X-Goog-FieldMask':'routes.legs.distanceMeters'},
+body:JSON.stringify(body)});
+if(!r.ok)return null;
+const j=await r.json(),x=(j.routes||[])[0];
+return x&&x.legs?x.legs.map(l=>l.distanceMeters||0):null;
+}
+
 /* ---------- 場所の候補（Places API (New)） ---------- */
 let token=null;
 const newToken=()=>(root.crypto&&crypto.randomUUID)?crypto.randomUUID():String(Date.now())+Math.random().toString(16).slice(2);
@@ -159,7 +174,7 @@ const j=await r.json();
 return j.location?[j.location.latitude,j.location.longitude]:null;
 }
 
-root.TsGoogle={loadMaps,layer,routes,times,suggest,placeLL,
+root.TsGoogle={loadMaps,layer,routes,times,legs,suggest,placeLL,
 get active(){return active},set active(v){active=!!v},
 left:()=>{roll();return{maps:LIM.maps-q.maps,routes:LIM.routes-q.routes,places:LIM.places-q.places}},
 can,allowedHost};

@@ -57,7 +57,7 @@ const bases={std:L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/
 photo:L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg',{maxZoom:19,maxNativeZoom:18,attribution:GSI+'（全国最新写真）'+OSMC})};
 // Googleの地図が使えるときは Google（地図／航空写真）、使えない・1日の上限を超えたときは地理院地図。
 // Googleの道順や場所の候補は Googleの地図の上でしか見せられない決まりなので、Googleの地図が出ているときだけ使う（TsGoogle.active）
-const GG=window.TsGoogle||{active:false,loadMaps:async()=>false,layer:async()=>null,routes:async()=>null,times:async()=>null,suggest:async()=>null,placeLL:async()=>null};
+const GG=window.TsGoogle||{active:false,loadMaps:async()=>false,layer:async()=>null,routes:async()=>null,times:async()=>null,suggest:async()=>null,placeLL:async()=>null,legs:async()=>null,can:()=>false};
 const gLayers={};let gTried=null,baseSeq=0;
 async function setBase(k){
 if(!bases[k])k='std';
@@ -713,7 +713,7 @@ n.textContent=!routes.length?'その時刻に間に合う道の中から、通�
 // Googleマップには出発地と目的地だけでなく、選んでいる道の上の点も渡す（渡さないと、Googleが自分で選んだ別の道になる）。
 // パソコン：「立ち寄らずに通るだけの点」として9か所渡す。Googleマップで道を手で引っぱったときにできるリンクと同じ書き方（公式の説明には無い書き方）。
 //           立ち寄り先にならないので、Googleの出す所要時間が「この道をそのまま走った時間」になる
-// スマホ：Googleマップのアプリで開くことが多いので、公式の書き方のまま「立ち寄り先」として3か所（Google側の上限）渡す
+// スマホ：Googleマップのアプリで開くことが多いので、公式の書き方のまま「立ち寄り先」として9か所まで（アプリで開いたときの上限）渡す
 {const A=routes[sel],mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),wp=[],enc=encodeURIComponent;
 if(A&&A.D>2000&&!mob)for(let k=1;k<=9;k++){const d=A.D*k/10;let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll)}
 const org=st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from,k=wp.length;
@@ -958,16 +958,46 @@ const keep=userPicked||nav.on?routes[sel]:null;
 pickRoutes(keep);if(nav.on){drawMap();renderNav()}else render();
 return n;
 }
-// スマホのGoogleマップに渡す点（3か所まで）。Googleがふつうに選びそうな道（道順サービスが最初に返した最速の道）と、
-// 選んでいる道が分かれているところを探し、分かれている区間の長い順に3つ、その真ん中に点を置く。分かれていなければ点は置かない
-function phoneWps(A){
+// スマホのGoogleマップに渡す点（9か所まで）。Googleがふつうに選びそうな道（道順サービスが最初に返した最速の道）と、
+// 選んでいる道が分かれているところを探し、分かれている区間に点を置く。分かれていなければ点は置かない
+// 候補になる点：分かれている区間ごとに、真ん中・少し手前・少し先…と置き場所の候補をいくつか持っておく
+function wpCands(A){
 const F=all[0];if(!A||!F||A===F||A.D<2000)return[];
 const g=gridOf(F,200),near=ll=>{const [a,b]=cell(ll,200);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)if(g.has((a+i)+','+(b+j)))return true;return false};
 const runs=[];let cur=null;
 for(let i=0;i<A.P.length;i++){const off=!near(A.P[i].ll);if(off){if(!cur)cur={i0:i,i1:i};else cur.i1=i}else if(cur){runs.push(cur);cur=null}}
 if(cur)runs.push(cur);
-return runs.map(r=>Object.assign(r,{len:A.P[r.i1].d-A.P[r.i0].d})).filter(r=>r.len>=300).sort((x,y)=>y.len-x.len).slice(0,3)
-.map(r=>{const m=(A.P[r.i0].d+A.P[r.i1].d)/2;let i=r.i0;while(i<r.i1&&A.P[i].d<m)i++;return{ll:A.P[i].ll,d:A.P[i].d}}).sort((x,y)=>x.d-y.d).map(w=>w.ll);
+const R=runs.map(r=>({d0:A.P[r.i0].d,d1:A.P[r.i1].d})).filter(r=>r.d1-r.d0>=300).sort((x,y)=>(y.d1-y.d0)-(x.d1-x.d0)).slice(0,12);
+// 分かれている区間が9つより少ないときは、長い区間（4km以上）を半分に分けて、1つの区間に点を2つ以上置く（長い区間の途中でGoogleが別の道へ行かないように）
+while(R.length<9){R.sort((x,y)=>(y.d1-y.d0)-(x.d1-x.d0));const r=R[0];if(!r||r.d1-r.d0<4000)break;const m=(r.d0+r.d1)/2;R.splice(0,1,{d0:r.d0,d1:m},{d0:m,d1:r.d1})}
+R.sort((x,y)=>(y.d1-y.d0)-(x.d1-x.d0));
+const idx=d=>{let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;return i};
+for(const r of R){r.i0=idx(r.d0);r.i1=Math.max(r.i0,idx(r.d1))}
+return R.map(r=>[.5,.3,.7,.15,.85].map(f=>{const m=A.P[r.i0].d+f*(A.P[r.i1].d-A.P[r.i0].d);let i=r.i0;while(i<r.i1&&A.P[i].d<m)i++;return{ll:A.P[i].ll,d:A.P[i].d}}));
+}
+function phoneWps(A){
+if(A&&A.wpOk)return A.wpOk.map(w=>w.ll);
+return wpCands(A).slice(0,9).map(c=>c[0]).sort((x,y)=>x.d-y.d).map(w=>w.ll);
+}
+// 置いた点を「立ち寄り先」としてGoogleに通してもらい、区間の距離がこちらの道とほぼ同じか確かめる。
+// 点が高速道路の反対車線などに乗ると、Googleはそこへ行くために大回り（Uターン）するので、その点は置き場所を変える。
+// 何度か変えても大回りが消えないときは、点を置かない（Googleの道で行くほうが、大回りよりまし）
+async function checkWps(A){
+if(!A||A.wpOk)return;
+const C=wpCands(A);if(!C.length){A.wpOk=[];return}
+if(!GG.active||!GG.can||!GG.can('routes'))return;
+const a=A.P[0].ll,b=A.P[A.P.length-1].ll;
+let pick=C.slice(0,9).map((c,k)=>({k,j:0})),spare=pick.length;
+for(let t=0;t<5&&pick.length;t++){
+const ws=pick.map(p=>Object.assign({p},C[p.k][p.j])).sort((x,y)=>x.d-y.d);
+let L=null;try{L=await GG.legs(a,b,ws.map(w=>w.ll))}catch(e){L=null}
+if(!L||L.length!==ws.length+1)return;          // 確かめられなかった：今の点のまま
+const ds=[0,...ws.map(w=>w.d),A.D],bad=new Set();
+L.forEach((g,i)=>{const o=ds[i+1]-ds[i];if(g>o*1.08+800){if(i>0)bad.add(ws[i-1].p);if(i<ws.length)bad.add(ws[i].p)}});
+if(!bad.size){A.wpOk=ws.map(w=>({ll:w.ll,d:w.d}));return}
+for(const p of bad){p.j++;if(p.j>=C[p.k].length){if(spare<C.length){p.k=spare++;p.j=0}else pick=pick.filter(x=>x!==p)}}
+}
+A.wpOk=[];
 }
 // スマホのGoogleマップで開くリンク（公式の書き方。アプリで開ける）
 function phoneUrl(A){
@@ -975,13 +1005,17 @@ const enc=encodeURIComponent,org=st.from==='現在地'&&st.fromLL?st.fromLL.join
 return`https://www.google.com/maps/dir/?api=1&origin=${enc(org)}&destination=${enc(st.to)}&travelmode=driving`+(wp.length?'&waypoints='+enc(wp.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|')):'');
 }
 // QRコード：運転する人のスマホのカメラで読むと、Googleマップでこのルートが開く
-function showQR(){
+async function showQR(){
 const A=routes[sel];if(!A||!window.qrcode)return;
-const url=phoneUrl(A),q=qrcode(0,'M');q.addData(url);q.make();
+const nm=rname(sel);
+$('#qrRoute').textContent=`${nm}　${st.from} → ${st.to}`;
+const d=$('#qr');if(!d.open){if(d.showModal)d.showModal();else d.setAttribute('open','')}
+if(!A.wpOk){$('#qrBox').innerHTML='<p class="qrwait">Googleマップで同じ道になるか確かめています…</p>';await checkWps(A)}
+if(routes[sel]!==A||!d.open)return;
+const url=phoneUrl(A),q=qrcode(0,'L');q.addData(url);q.make();
 $('#qrBox').innerHTML=q.createSvgTag({cellSize:6,margin:3,scalable:true});
-const svg=$('#qrBox svg');if(svg){svg.setAttribute('role','img');svg.setAttribute('aria-label','Googleマップで'+rname(sel)+'を開くQRコード')}
-$('#qrRoute').textContent=`${rname(sel)}　${st.from} → ${st.to}`;
-const d=$('#qr');if(d.showModal)d.showModal();else d.setAttribute('open','');
+const svg=$('#qrBox svg');if(svg){svg.setAttribute('role','img');svg.setAttribute('aria-label','Googleマップで'+nm+'を開くQRコード')}
+if(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))$('#gmap').href=url;
 }
 async function run(){
 const id=++gen,go=$('#go');go.disabled=true;userPicked=false;
