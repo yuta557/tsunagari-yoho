@@ -90,7 +90,15 @@ const getPos=()=>new Promise((res,rej)=>{
 if(!navigator.geolocation||!window.isSecureContext)return rej(new Error('このページでは位置情報を使えません（httpsのページで開いてください）。'));
 navigator.geolocation.getCurrentPosition(p=>res([p.coords.latitude,p.coords.longitude]),e=>rej(new Error(e.code===1?'位置情報の利用が許可されていません。ブラウザの設定で許可してください。':'現在地を取得できませんでした。')),{enableHighAccuracy:true,timeout:15000,maximumAge:5000});
 });
+// Googleで探した場所の名前（前に使った場所でも、Google以外で探したものは、Googleがあるときに探し直す）
+const gSure=new Set();
 async function geocode(q){
+if(geoCache[q]&&(gSure.has(q)||!GG.active))return geoCache[q];
+if(gTried)await gTried;
+if(GG.active&&GG.can&&GG.can('places')){
+try{const sg=await GG.suggest(q,null);const it=sg&&sg.find(x=>x.pid);const ll=it&&await GG.placeLL(it.pid);
+if(ll){gSure.add(q);remember(q,ll,'',true);return geoCache[q]=ll}}catch(e){}
+}
 if(geoCache[q])return geoCache[q];
 let ll=null;
 try{const r=await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(q));
@@ -711,14 +719,8 @@ n.textContent=!routes.length?'その時刻に間に合う道の中から、通�
 :al<1?'余裕がないので、いちばん速い道だけを出します。'
 :`いちばん速い道より${al}分遅い道まで、候補にします${st.deadline-st.depart-Tfast/60>MAXEXTRA+.5?'（探すのは30分遅い道までです）':''}。`}
 // Googleマップには出発地と目的地だけでなく、選んでいる道の上の点も渡す（渡さないと、Googleが自分で選んだ別の道になる）。
-// パソコン：「立ち寄らずに通るだけの点」として9か所渡す。Googleマップで道を手で引っぱったときにできるリンクと同じ書き方（公式の説明には無い書き方）。
-//           立ち寄り先にならないので、Googleの出す所要時間が「この道をそのまま走った時間」になる
-// スマホ：Googleマップのアプリで開くことが多いので、公式の書き方のまま「立ち寄り先」として9か所まで（アプリで開いたときの上限）渡す
-{const A=routes[sel],mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),wp=[],enc=encodeURIComponent;
-if(A&&A.D>2000&&!mob)for(let k=1;k<=9;k++){const d=A.D*k/10;let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll)}
-const org=st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from,k=wp.length;
-$('#gmap').href=mob||!k?phoneUrl(A)
-:`https://www.google.com/maps/dir/${enc(org)}/${enc(st.to)}/data=!4m${5*k+4}!4m${5*k+3}!1m${5*k}`+wp.map(p=>`!3m4!1m2!1d${p[1].toFixed(5)}!2d${p[0].toFixed(5)}!3s0x0:0x0`).join('')+'!1m0!3e0';}
+// Googleマップのリンク：スマホでもパソコンでも、QRコードと同じ点（9か所まで、大回りしないか確かめた点）を使う
+if(routes[sel])$('#gmap').href=phoneUrl(routes[sel]);
 $('#mtSum').innerHTML=st.meetings.length?[...st.meetings].sort((a,b)=>a.s-b.s).map(m=>`<li><span class="t">${fmt(m.s)}–${fmt(m.e)}</span><span>${esc(m.n)}</span>${prTag(m)}</li>`).join(''):'<li class="none">会議は入っていません</li>';
 $('#actions').hidden=!routes.length;
 if(!routes.length||nav.on)return;
@@ -930,6 +932,8 @@ let gFactor=1,gRows=null;   // gRows：道ごとに調べられなかったと�
 // 候補の道の上に通過点を置いてGoogleに走らせ、混雑を入れた所要時間をもらう。道の形は自分の探した道のまま、時間だけを直す
 const viaOf=(A,n)=>{const P=A.P,D=A.D,out=[];for(let k=1;k<=n;k++){const d=D*k/(n+1);let i=0;while(i<P.length-1&&P[i].d<d)i++;const p=P[Math.max(0,i-1)],q=P[Math.min(P.length-1,i+1)];
 out.push({ll:P[i].ll,h:Math.round((Math.atan2((q.ll[1]-p.ll[1])*Math.cos(p.ll[0]*Math.PI/180),q.ll[0]-p.ll[0])*180/Math.PI+360)%360)})}return out};
+// A の道のうち、G の道と重なっている割合（200mのます目で見る）
+const overlap=(A,G)=>{const g=gridOf(G,200);let c=0;for(let i=1;i<A.P.length;i++){const [x,y]=cell(A.P[i].ll,200);let n=false;for(let u=-1;u<=1&&!n;u++)for(let v=-1;v<=1;v++)if(g.has((x+u)+','+(y+v))){n=true;break}if(n)c+=A.P[i].d-A.P[i-1].d}return c/Math.max(1,A.D)};
 const scaleA=(A,r)=>{if(!(r>0)||r===1)return;for(const p of A.P)p.t*=r;A.T*=r};
 async function googleFinish(a,b,id){
 if(gTried)await gTried;
@@ -937,6 +941,7 @@ if(!GG.active||!routes.length)return 0;
 status('最後に、選んだ候補の所要時間をGoogleの混雑予測で確かめています…');
 const list=routes.slice(0,4),ratios=[];let n=0;
 for(const A of list){
+if(A.gRoute){n++;continue}                        // Googleの道は、時間もはじめからGoogleのもの
 let r=null;try{r=await GG.times(a,b,st.depart,viaOf(A,9),st.toll===false)}catch(e){r=null}
 if(id!==gen)return 0;
 const x=r&&r[0];
@@ -1015,7 +1020,7 @@ if(routes[sel]!==A||!d.open)return;
 const url=phoneUrl(A),q=qrcode(0,'L');q.addData(url);q.make();
 $('#qrBox').innerHTML=q.createSvgTag({cellSize:6,margin:3,scalable:true});
 const svg=$('#qrBox svg');if(svg){svg.setAttribute('role','img');svg.setAttribute('aria-label','Googleマップで'+nm+'を開くQRコード')}
-if(/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))$('#gmap').href=url;
+$('#gmap').href=url;
 }
 async function run(){
 const id=++gen,go=$('#go');go.disabled=true;userPicked=false;
@@ -1029,9 +1034,15 @@ status('道順を調べています…');
 gFactor=1;gRows=null;
 const rs=await osrm([a,b],3);
 if(id!==gen)return;
+// いちばん速い道は、Googleが選ぶ道をそのまま使う（運転する人がGoogleマップで開いても同じ道になる）。Googleが使えないときは今まで通り
+let gr=null;
+if(gTried)await gTried;
+if(GG.active){try{gr=await GG.routes(a,b,st.depart,false,st.toll===false)}catch(e){gr=null}if(id!==gen)return}
 dest=b;estCache.clear();
 if(st.from!=='現在地')remember(st.from,a);remember(st.to,b);
 all=await Promise.all(rs.map(analyse));
+if(gr&&gr[0]){const G=await analyse(gr[0]);G.g=true;G.gRoute=true;
+all=[G,...all.filter(A=>overlap(A,G)<.85)]}       // Googleの道とほとんど同じ道は、候補から外す
 pickRoutes(null);
 {const bb=L.latLngBounds(routes[sel].P.map(p=>p.ll)),fo={paddingTopLeft:[40,60],paddingBottomRight:[40,40]};
 map.fitBounds(bb,fo);
@@ -1266,11 +1277,12 @@ const PREF=['','北海道','青森県','岩手県','宮城県','秋田県','山�
 const PRE=/^(北海道|東京都|(?:京都|大阪)府|.{2,3}県)/;
 let places=[];
 try{places=(JSON.parse(localStorage.getItem('tsunagari-places-v1'))||[]).filter(p=>p&&typeof p.t==='string'&&Array.isArray(p.ll)&&p.ll.length===2)}catch(e){}
-places.forEach(p=>{geoCache[p.t]=p.ll});
-function remember(t,ll,h){
+places.forEach(p=>{geoCache[p.t]=p.ll;if(p.g)gSure.add(p.t)});
+function remember(t,ll,h,g){
 if(!t||t==='現在地'||!ll)return;
 const old=places.find(p=>p.t===t);
-places=[{t,ll,h:h||(old&&old.h)||''},...places.filter(p=>p.t!==t)].slice(0,12);
+g=g||gSure.has(t);
+places=[Object.assign({t,ll,h:h||(old&&old.h)||''},g?{g:true}:{}),...places.filter(p=>p.t!==t)].slice(0,12);
 try{localStorage.setItem('tsunagari-places-v1',JSON.stringify(places))}catch(e){}
 }
 // 県名の入っていない候補（駅や施設）が、どこの場所かを調べる（国土地理院の逆ジオコーダ。市区町村コードの上2けたが都道府県）
@@ -1310,7 +1322,7 @@ list.hidden=false;inp.setAttribute('aria-expanded','true');
 if(act>=0){inp.setAttribute('aria-activedescendant',list.id+'-'+act);const li=list.children[act];if(li&&li.scrollIntoView)li.scrollIntoView({block:'nearest'})}else inp.removeAttribute('aria-activedescendant');
 };
 const pick=i=>{const it=items[i];if(!it)return;seq++;if(ctl)ctl.abort();inp.value=it.t;
-if(it.pid&&!it.ll){const t=it.t,h=it.h;geoCache[t]=GG.placeLL(it.pid).catch(()=>null).then(ll=>{if(ll){geoCache[t]=ll;remember(t,ll,h);return ll}delete geoCache[t];return geocode(t)})}
+if(it.pid&&!it.ll){const t=it.t,h=it.h;gSure.add(t);geoCache[t]=GG.placeLL(it.pid).catch(()=>null).then(ll=>{if(ll){geoCache[t]=ll;remember(t,ll,h,true);return ll}gSure.delete(t);delete geoCache[t];return geocode(t)})}
 else{geoCache[it.t]=it.ll;remember(it.t,it.ll,it.h)}
 items=[];close()};
 const update=async()=>{
@@ -1360,6 +1372,13 @@ setupPlaces($('#from'),$('#acFrom'));setupPlaces($('#to'),$('#acTo'));
 
 // 「使い方」「データについて」は、上のボタンを押したときだけ小さな窓で開く（外側を押すか「閉じる」、Escキーで閉じる）
 $('#qrBtn').addEventListener('click',showQR);
+// Googleマップのリンクを押したとき、点をまだ確かめていなければ、確かめてから開く（確かめる間に開いておいた空のタブに、あとで道順を入れる）
+$('#gmap').addEventListener('click',async e=>{
+const A=routes[sel];if(!A||A.wpOk||!GG.active)return;
+e.preventDefault();const w=window.open('about:blank','_blank');
+await checkWps(A);const url=phoneUrl(A);$('#gmap').href=url;
+if(w)w.location.href=url;else location.href=url;
+});
 document.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>{const d=$('#'+b.dataset.open);if(d.showModal)d.showModal();else d.setAttribute('open','');d.scrollTop=0}));
 document.querySelectorAll('dialog.sheet').forEach(d=>{
 const shut=()=>d.close?d.close():d.removeAttribute('open');

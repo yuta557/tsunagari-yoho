@@ -103,12 +103,13 @@ if(d.getTime()<n.getTime()-60000)d.setTime(d.getTime()+7*86400000);
 if(d.getTime()<n.getTime()+60000)d.setTime(n.getTime()+60000);
 return d.toISOString();
 }
-async function routes(a,b,dep,alts){
+async function routes(a,b,dep,alts,noToll){
 if(!active||!can('routes'))return null;
 const iso=depISO(dep);
 const body={origin:{location:{latLng:{latitude:a[0],longitude:a[1]}}},destination:{location:{latLng:{latitude:b[0],longitude:b[1]}}},
 travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',computeAlternativeRoutes:alts!==false,languageCode:'ja',regionCode:'JP',units:'METRIC',polylineQuality:'HIGH_QUALITY'};
 if(iso)body.departureTime=iso;
+if(noToll)body.routeModifiers={avoidTolls:true};
 use('routes');
 const r=await fetch('https://routes.googleapis.com/directions/v2:computeRoutes',{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':KEY,
 'X-Goog-FieldMask':'routes.duration,routes.staticDuration,routes.distanceMeters,routes.polyline.encodedPolyline,routes.legs.steps.distanceMeters,routes.legs.steps.staticDuration,routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.navigationInstruction'},
