@@ -928,6 +928,7 @@ else{const cached=geoCache[st.from];a=await geocode(st.from);if(!cached&&!geoCac
 const b=await geocode(st.to);
 status('道順を調べています…');
 let rs=null;
+if(gTried)await gTried;            // 開いた直後は、Googleの地図の読み込みを待ってから決める
 if(GG.active){try{rs=await GG.routes(a,b,st.depart,true);if(rs&&!rs.length)rs=null}catch(e){rs=null}}
 gFactor=1;gRows=null;
 if(rs){const fs=rs.map(r=>r.traffic).sort((x,y)=>x-y);gFactor=fs[fs.length>>1]||1}
