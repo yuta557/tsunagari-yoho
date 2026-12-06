@@ -368,6 +368,8 @@ const MAXEXTRA=30;
 const allowMin=()=>Tfast?Math.max(0,Math.min(MAXEXTRA,Math.round(st.deadline-st.depart-Tfast/60))):15;
 // 出す候補を選ぶ。最速の道は必ず出す。ほかは、着きたい時刻に間に合う道を速い順に見て、
 // それより速い道のどれよりも通信がはっきり良い道だけを残す（遅いのに通信が良くならない道は出さない）
+let second=null;   // 次点として足した道
+let holding=false; // 調べている途中は、最速の道だけを出す（確かめる前の候補を出して、あとで消すことがないように）
 function pickRoutes(keep){
 if(!all.length){routes=[];sel=0;return}
 Tfast=Math.min(...all.map(A=>A.T));
@@ -377,6 +379,12 @@ const cand=!al?[]:all.filter(A=>A!==fast&&(A.T-Tfast)/60<=al+.5).map(A=>planOf(A
 let top=planOf(fast,st.depart);const ok=[fast];
 for(const p of cand)if(clearlyBetter(p,top)){ok.push(p.A);top=p}
 while(ok.length>6)ok.splice(1,1);
+if(holding){ok.length=0;ok.push(all.find(A=>A.gRoute)||fast)}
+// いちばん良い道が最速より20分を超えて遅いときは、+15分までで最速より通信が良くなる道（次点）があれば、それも出す
+second=null;
+if((ok[ok.length-1].T-Tfast)/60>20){const f0=planOf(fast,st.depart);
+const near=cand.filter(p=>!ok.includes(p.A)&&(p.A.T-Tfast)/60<=15&&(p.stall<f0.stall||p.stall===f0.stall&&p.cost<f0.cost-1)).sort((x,y)=>x.stall-y.stall||x.cost-y.cost)[0];
+if(near){ok.push(near.A);second=near.A}}
 if(keep&&all.includes(keep)&&!ok.includes(keep))ok.push(keep);
 routes=ok.sort((x,y)=>x.T-y.T);
 sel=keep&&routes.includes(keep)?routes.indexOf(keep):bestRoute(st.depart);
@@ -444,6 +452,8 @@ for(const p of paths)p.q=qs(p);
 paths.sort((x,y)=>x.q-y.q);
 const bestNow=Math.min(...all.map(A=>planOf(A,st.depart).cost));   // 今ある候補（道順サービスの道）のいちばん良い点数。これに勝てそうな道だけ問い合わせる
 const chosen=[];for(const p of paths){if(chosen.length>=3)break;if(p.q>=bestNow-.5)continue;if(p===p0&&p.q>=paths[0].q&&chosen.length)continue;if(chosen.every(c=>share(p,c)<.85))chosen.push(p)}
+// 選んだ道がどれも15分以上遅いときは、13分以内で今より良くなりそうな道を1本足す（次点の候補）
+if(chosen.length&&chosen.every(c=>(c.T-p0.T)/60>13)){const nr=paths.find(p=>!chosen.includes(p)&&(p.T-p0.T)/60<=13&&p.q<bestNow-.3&&chosen.every(c=>share(p,c)<.85));if(nr)chosen.push(nr)}
 paths.length=0;paths.push(...chosen);
 paths.sort((x,y)=>y.lambda-x.lambda);              // 通信を重く見た道から先に問い合わせる（途中で断られても大事な方が残る）
 let added=0;const grids=all.map(A=>gridOf(A));
@@ -727,7 +737,7 @@ if(!routes.length||nav.on)return;
 const plans=routes.map((_,i)=>plan(i,st.depart)),best=bestRoute(st.depart),calm=plans.findIndex(p=>!p.stall);   // calm：会議中にまったく止まらない道のうち、いちばん速い道（routes は速い順）
 $('#routes').innerHTML=routes.map((A,i)=>{
 const p=plans[i],w=p.conf.some(c=>c.ev.l==='bad')?'bad':p.conf.length?'warn':'ok',ex=Math.round((A.T-Tfast)/60),wk=weakMin(p.ev),inM=p.conf.reduce((s,c)=>s+c.b-c.a,0),badM=p.conf.reduce((s,c)=>s+(c.ev.l==='bad'?c.b-c.a:0),0);
-return`<button type="button" data-i="${i}" aria-pressed="${i===sel}"><b>${rname(i)}</b>${A.T===Tfast?'<em class="fast">最速</em>':''}${i===calm?'<em class="calm">会議中に止まらない</em>':''}${i===best?'<em>通信でおすすめ</em>':''}<small>約${Math.round(A.T/60)}分${ex>0?`（+${ex}分）`:''}・${(A.D/1000).toFixed(1)}km${A.own?(A.noFast?'・高速を使わない道':A.lam?'・通信を考えて探した道':'・大きな道だけで最速'):A.via?'・回り道':''}</small>${A.roads.length?`<small>${esc(A.roads.join('・'))} 経由</small>`:''}<small><i class="dot l-${w}"></i>${w==='ok'?'会議中は安定':w==='warn'?`会議中に不安定 ${durTxt(inM)}`:`会議中に止まりそう ${durTxt(badM)}${inM-badM>.15?`・不安定 ${durTxt(inM-badM)}`:''}`}</small><small>会議の外もふくめた弱い区間：${wk<.15?'なし':durTxt(wk)}</small></button>`;
+return`<button type="button" data-i="${i}" aria-pressed="${i===sel}"><b>${rname(i)}</b>${A.T===Tfast?'<em class="fast">最速</em>':''}${i===calm?'<em class="calm">会議中に止まらない</em>':''}${i===best?'<em>通信でおすすめ</em>':''}${A===second&&i!==best?'<em class="second">時間を抑えた次点</em>':''}<small>約${Math.round(A.T/60)}分${ex>0?`（+${ex}分）`:''}・${(A.D/1000).toFixed(1)}km${A.own?(A.noFast?'・高速を使わない道':A.lam?'・通信を考えて探した道':'・大きな道だけで最速'):A.via?'・回り道':''}</small>${A.roads.length?`<small>${esc(A.roads.join('・'))} 経由</small>`:''}<small><i class="dot l-${w}"></i>${w==='ok'?'会議中は安定':w==='warn'?`会議中に不安定 ${durTxt(inM)}`:`会議中に止まりそう ${durTxt(badM)}${inM-badM>.15?`・不安定 ${durTxt(inM-badM)}`:''}`}</small><small>会議の外もふくめた弱い区間：${wk<.15?'なし':durTxt(wk)}</small></button>`;
 }).join('');
 {const c=$('#routes'),b=c.querySelector('[aria-pressed=true]');if(b&&c.scrollWidth>c.clientWidth)c.scrollLeft=Math.max(0,b.offsetLeft-c.offsetLeft-12)}
 const cur=plans[sel],bad=cur.conf.filter(c=>c.ev.l==='bad');
@@ -938,6 +948,7 @@ const scaleA=(A,r)=>{if(!(r>0)||r===1)return;for(const p of A.P)p.t*=r;A.T*=r};
 async function googleFinish(a,b,id){
 if(gTried)await gTried;
 if(!GG.active||!routes.length)return 0;
+holding=false;pickRoutes(userPicked||nav.on?routes[sel]:null);   // 確かめる候補を選ぶ（画面にはまだ出さない）
 status('最後に、選んだ候補の所要時間をGoogleの混雑予測で確かめています…');
 const list=routes.slice(0,4),ratios=[];let n=0;
 for(const A of list){
@@ -1023,7 +1034,7 @@ const svg=$('#qrBox svg');if(svg){svg.setAttribute('role','img');svg.setAttribut
 $('#gmap').href=url;
 }
 async function run(){
-const id=++gen,go=$('#go');go.disabled=true;userPicked=false;
+const id=++gen,go=$('#go');go.disabled=true;userPicked=false;holding=true;
 try{
 status('場所を探しています…');
 let a;
@@ -1037,12 +1048,12 @@ if(id!==gen)return;
 // いちばん速い道は、Googleが選ぶ道をそのまま使う（運転する人がGoogleマップで開いても同じ道になる）。Googleが使えないときは今まで通り
 let gr=null;
 if(gTried)await gTried;
-if(GG.active){try{gr=await GG.routes(a,b,st.depart,false,st.toll===false)}catch(e){gr=null}if(id!==gen)return}
+if(GG.active){try{gr=await GG.routes(a,b,st.depart,true,st.toll===false)}catch(e){gr=null}if(id!==gen)return}
 dest=b;estCache.clear();
 if(st.from!=='現在地')remember(st.from,a);remember(st.to,b);
 all=await Promise.all(rs.map(analyse));
-if(gr&&gr[0]){const G=await analyse(gr[0]);G.g=true;G.gRoute=true;
-all=[G,...all.filter(A=>overlap(A,G)<.85)]}       // Googleの道とほとんど同じ道は、候補から外す
+// Googleが出す道（最大3本。Googleマップを開いたときに出てくるのと同じ候補）を最初の候補にする。道順サービスの道は、Googleが使えないときの予備
+if(gr&&gr.length){const Gs=await Promise.all(gr.slice(0,3).map(analyse));for(const G of Gs){G.g=true;G.gRoute=true}all=Gs}
 pickRoutes(null);
 {const bb=L.latLngBounds(routes[sel].P.map(p=>p.ll)),fo={paddingTopLeft:[40,60],paddingBottomRight:[40,40]};
 map.fitBounds(bb,fo);
@@ -1056,9 +1067,12 @@ let tuns=null,nd=0,own=hasRoads,skipped=false;
 // 大きな道の地図があれば、トンネルは先に分かる。最速の道だけで通信が足りているなら、ほかの道順は探さない
 const exact=hasRoads&&(router.stats().index.v||1)>=2;
 if(exact){tuns=await findTunnels(all);if(id!==gen)return;if(tuns){applyTunnels(all,tuns);show()}}
-const fast=all.reduce((m,A)=>A.T<m.T?A:m,all[0]);
-const pf=planOf(fast,st.depart);
-if(exact&&!pf.stall&&pf.cost<1)skipped=true;
+// まず最初の候補（Googleの道、なければ道順サービスの道）の中に、時間内で会議中に止まらず、弱いところもわずかな道があるかを見る。
+// あれば、自分で道を探すのはやめる。無いときだけ、通信を重さに入れて自分で探す
+if(!exact){status('トンネルを調べています…');tuns=await findTunnels(all);if(id!==gen)return;if(tuns)applyTunnels(all,tuns)}
+const alw=allowMin();
+const good=all.filter(A=>(A.T-Tfast)/60<=alw+.5).some(A=>{const p=planOf(A,st.depart);return!p.stall&&p.cost<3});
+if(good)skipped=true;
 else{
 nd=hasRoads?await ownRoutes(a,b,id):-1;
 if(id!==gen)return;
@@ -1072,6 +1086,7 @@ if(id!==gen)return;
 if(tuns){applyTunnels(all,tuns);show()}
 }
 const viaG=await googleFinish(a,b,id);if(id!==gen)return;
+if(holding||!viaG){holding=false;show()}       // Googleで確かめられなかったときも、ここで候補を出す
 const n=routes.length;
 const gNote=viaG?`最後に、候補${viaG}本の所要時間をGoogleの混雑予測で確かめました。`:'';
 const head=gNote+(skipped?'最速の道で、会議中の通信は安定しそうです。ほかの道順は探していません。'
@@ -1079,7 +1094,7 @@ const head=gNote+(skipped?'最速の道で、会議中の通信は安定しそ�
 :`最速の道のほかに、比べられる道順は見つかりませんでした。`);
 void head;   // 調べ終わったら、長い説明は出さない。困ったことがあったときだけ短く出す
 status((tuns?'':'トンネルの情報は取れませんでした。')+dataNote().replace(/^（|）$/g,''));$('#status').dataset.done='1';
-}catch(e){if(id===gen)status(e.message||'うまく調べられませんでした。少し待ってからもう一度押してください。',true)}
+}catch(e){if(id===gen){holding=false;if(all.length){pickRoutes(null);render()}}if(id===gen)status(e.message||'うまく調べられませんでした。少し待ってからもう一度押してください。',true)}
 go.disabled=false;
 }
 
