@@ -379,6 +379,8 @@ const cand=!al?[]:all.filter(A=>A!==fast&&(A.T-Tfast)/60<=al+.5).map(A=>planOf(A
 let top=planOf(fast,st.depart);const ok=[fast];
 for(const p of cand)if(clearlyBetter(p,top)){ok.push(p.A);top=p}
 while(ok.length>6)ok.splice(1,1);
+// 会議中に止まらない道は、ほかの道がおすすめになっても必ず出す（時間内でいちばん速いもの）
+{const f0=planOf(fast,st.depart);if(f0.stall&&!ok.some(A=>!planOf(A,st.depart).stall)){const c=cand.find(p=>!p.stall);if(c)ok.push(c.A)}}
 if(holding){ok.length=0;ok.push(all.find(A=>A.gRoute)||fast)}
 // いちばん良い道が最速より20分を超えて遅いときは、+15分までで最速より通信が良くなる道（次点）があれば、それも出す
 second=null;
