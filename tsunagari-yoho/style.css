@@ -385,3 +385,17 @@ body.nav .leaflet-bottom{bottom:calc(var(--navb,250px) + 6px)}
 .cap .mini{font-size:13.5px;padding:4px 10px}
 .box input[type=time],.box select{flex:0 0 auto;width:auto;margin-left:auto;font-size:18px}
 }
+
+/* Googleの地図のときは、左下のGoogleのロゴの右に出典を置く */
+#map.gmap .leaflet-bottom.leaflet-left .leaflet-control-attribution{margin-left:76px;margin-bottom:2px;font-size:10px;line-height:1.4;padding:1px 6px;border-radius:4px}
+
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;margin:4px 0 2px;font-size:15px;cursor:pointer}
+.chk input{width:22px;height:22px;accent-color:var(--acc);margin:0}
+.status:empty{display:none}
+
+/* QRコード */
+.qrsheet{width:min(420px,calc(100vw - 24px))}
+.qrbox{display:flex;justify-content:center}
+.qrbox svg{width:min(300px,70vw);height:auto;background:#fff;border-radius:12px}
+.qrroute{margin:0;font-weight:700;text-align:center}
+.qrnote{margin:0;text-align:center;font-size:14px;color:var(--sub)}

@@ -28,7 +28,7 @@ const bars=l=>`<span class="bars ${l}" aria-hidden="true">${[1,2,3,4].map(k=>`<i
 function defaults(){
 const now=Math.floor(clockNow());let dep=Math.ceil((now+5)/5)*5;
 if(dep>21*60||dep<5*60)dep=620;
-return{day:today(),from:'品川駅',to:'横浜駅',fromLL:null,depart:dep,deadline:dep+90,dlSet:false,tunnel:'std',voice:false,
+return{day:today(),from:'品川駅',to:'横浜駅',fromLL:null,depart:dep,deadline:dep+90,dlSet:false,tunnel:'std',toll:true,voice:false,
 meetings:[{n:'A社との商談',s:dep+10,e:dep+40,pr:'高',imp:true},{n:'チームの確認',s:dep+45,e:dep+55,pr:'中',imp:false}]};
 }
 let st;
@@ -71,6 +71,7 @@ if(my!==baseSeq)return;
 for(const b in bases)map.removeLayer(bases[b]);for(const g in gLayers)if(gLayers[g])map.removeLayer(gLayers[g]);
 if(ok&&gLayers[t]){gLayers[t].addTo(map);GG.active=true}
 else{GG.active=false;bases[k].addTo(map)}
+$('#map').classList.toggle('gmap',!!(ok&&gLayers[t]));   // Googleのロゴと重ならないように、出典の表示をずらす
 }
 window.__tsOnGoogleFail=()=>{gTried=Promise.resolve(false);GG.active=false;setBase(st.base)};
 setBase(st.base);
@@ -82,7 +83,7 @@ map.on('zoomend viewreset',()=>{scr=null});
 map.on('zoomend moveend',()=>{if(nav.on)return;clearTimeout(labT);labT=setTimeout(placeLabels,60)});
 const routeLayer=L.layerGroup().addTo(map),segLayer=L.layerGroup().addTo(map),mtLayer=L.layerGroup().addTo(map),carLayer=L.layerGroup().addTo(map);
 map.on('dragstart',()=>{if(nav.on)nav.follow=false});
-const status=(t,err)=>{const s=$('#status');s.textContent=t;s.className='status'+(err?' err':'')};
+const status=(t,err)=>{const s=$('#status');s.textContent=t;s.className='status'+(err?' err':'');s.dataset.done=''};
 
 /* ---------- 外部データの取得 ---------- */
 const getPos=()=>new Promise((res,rej)=>{
@@ -102,14 +103,21 @@ return geoCache[q]=ll;
 }
 async function osrm(pts,alts,bearings){
 // bearings：通過点ごとの進む向き（度）。向きを伝えると、反対車線や別の道に引っぱられない
-const u=`https://router.project-osrm.org/route/v1/driving/${pts.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';')}?alternatives=${alts}&overview=full&geometries=geojson&annotations=duration,distance&steps=true&continue_straight=true`+(bearings?'&bearings='+bearings.map(b=>b==null?'':b+',40').join(';'):'');
+const noToll=st.toll===false;
+const u0=`https://router.project-osrm.org/route/v1/driving/${pts.map(p=>p[1].toFixed(6)+','+p[0].toFixed(6)).join(';')}?alternatives=${alts}&overview=full&geometries=geojson&annotations=duration,distance&steps=true&continue_straight=true`+(bearings?'&bearings='+bearings.map(b=>b==null?'':b+',40').join(';'):'');
+// 有料道路を使わないときは exclude=toll を付ける。受け付けられなかったら、付けずにもう一度聞く
+const tries=noToll?[u0+'&exclude=toll',u0]:[u0];
+let j=null;
+for(const u of tries){
 // 公開サーバーは混むと断ってくることがあるので、だめなら少し待って1回だけやり直す
 let r=null;
 for(let k=0;k<2;k++){try{r=await fetch(u)}catch(e){r=null}if(r&&(r.ok||r.status===400))break;if(!k)await sleep(2500)}
 if(!r)throw new Error('道順のサービスにつながりませんでした。少し待ってからもう一度試してください。');
 if(!r.ok&&r.status!==400)throw new Error('道順を取得できませんでした。少し待ってからもう一度試してください。');
-const j=await r.json();
-if(j.code!=='Ok'||!j.routes||!j.routes.length)throw new Error('車で行ける道順が見つかりませんでした。');
+j=await r.json();
+if(j.code==='Ok'&&j.routes&&j.routes.length)break;
+}
+if(!j||j.code!=='Ok'||!j.routes||!j.routes.length)throw new Error('車で行ける道順が見つかりませんでした。');
 return j.routes;
 }
 async function tunnelsNear(rs){
@@ -388,7 +396,7 @@ if(id!==gen)return 0;
 if(!sa.length||!sb.length)return -1;
 await router.prefetch(sa[0].ll,sb[0].ll);
 const F=all.reduce((m,A)=>A.T<m.T?A:m,all[0]),seen=new Set(),paths=[];
-const find=async(lam,extra)=>{const p=await router.search(sa,sb,Object.assign({lambda:lam,depart:st.depart,meetings:st.meetings,tunnel:st.tunnel},extra));await sleep(0);return p};
+const find=async(lam,extra)=>{const p=await router.search(sa,sb,Object.assign({lambda:lam,depart:st.depart,meetings:st.meetings,tunnel:st.tunnel,noFast:st.toll===false},extra));await sleep(0);return p};
 status(`通信を重さに入れて道順を探しています（1/${LAMS.length}）…`);
 const p0=await find(0);
 if(!p0)return -1;
@@ -412,8 +420,23 @@ for(let i=0;i<3;i++){if(id!==gen)return 0;const m=l>0?Math.sqrt(l*h):h/4,p=await
 }
 }
 // 高速道路を使わない道（遠い場所どうしでは時間内に収まらないので、近いときだけ探す）
-if(dist(a,b)<50000){if(id!==gen)return 0;status('高速道路を使わない道も探しています…');keepIf(await find(.6,{noFast:true}))}
+if(dist(a,b)<120000){if(id!==gen)return 0;status('高速道路を使わない道も探しています…');keepIf(await find(.6,{noFast:true}))}
+// 別の通り道：見つけた道に少しずつ重みを足して探し直す（同じ道ばかりにならないように）。通信の重さは中くらいで見る
+{const pen=new Map(),bump=p=>{if(p)for(const s of p.segs)pen.set(s.e,(pen.get(s.e)||1)*1.6)};
+bump(p0);for(const p of paths)bump(p);
+for(let k=0;k<4;k++){if(id!==gen)return 0;status(`別の通り道も探しています（${k+1}/4）…`);const p=await find(LAMS[2],{pen});if(!p)break;keepIf(p);bump(p)}}
 if(!paths.length)return -1;
+// 見つけた道を、道順サービスに問い合わせる前に、手元の地図だけで点数をつける（会議中に弱い区間を通る長さ＋遅くなるぶん）。
+// 問い合わせは1本1秒ほどかかるので、今ある候補より良くなりそうで、互いに似ていない道を3本までにしぼって問い合わせる
+const qs=p=>{let sc=0;for(const s of p.segs){const w=s.e.fb*10+s.e.fw*2;if(!w)continue;const a0=st.depart+s.t0/60,b0=st.depart+s.t1/60;
+for(const mt of st.meetings){const o=Math.min(b0,mt.e)-Math.max(a0,mt.s);if(o>0)sc+=o*w*(PW[mt.pr]||1)}}return sc+(p.T-p0.T)/60*.3};
+const edgesOf=p=>{const m=new Map();for(const s of p.segs)m.set(s.e,(m.get(s.e)||0)+s.s1-s.s0);return m};
+const share=(p,q)=>{const m=edgesOf(q);let c=0;for(const s of p.segs)if(m.has(s.e))c+=s.s1-s.s0;return c/Math.max(1,p.D)};
+for(const p of paths)p.q=qs(p);
+paths.sort((x,y)=>x.q-y.q);
+const bestNow=Math.min(...all.map(A=>planOf(A,st.depart).cost));   // 今ある候補（道順サービスの道）のいちばん良い点数。これに勝てそうな道だけ問い合わせる
+const chosen=[];for(const p of paths){if(chosen.length>=3)break;if(p.q>=bestNow-.5)continue;if(p===p0&&p.q>=paths[0].q&&chosen.length)continue;if(chosen.every(c=>share(p,c)<.85))chosen.push(p)}
+paths.length=0;paths.push(...chosen);
 paths.sort((x,y)=>y.lambda-x.lambda);              // 通信を重く見た道から先に問い合わせる（途中で断られても大事な方が残る）
 let added=0;const grids=all.map(A=>gridOf(A));
 await sleep(1100);
@@ -553,13 +576,17 @@ const ov=(a,b)=>Math.max(0,Math.min(a.r,b.r)-Math.max(a.l,b.l))*Math.max(0,Math.
 const put=(L1,c)=>{L1.mk.unbindTooltip();L1.mk.bindTooltip(L1.html,{permanent:true,direction:c[0],offset:c[2]?[c[1][0]*Math.max(40,(L1.w||200)/2-18),c[1][1]]:c[1],className:L1.cls+(c[2]?' '+c[2]:'')})};
 for(const L1 of [...labels].sort((x,y)=>x.pr-y.pr)){
 let best=null,bs=Infinity,br=null;
+const own=map.latLngToContainerPoint(L1.mk.getLatLng()),others=labels.filter(o=>o!==L1).map(o=>map.latLngToContainerPoint(o.mk.getLatLng()));
 L1.cands.forEach((c,k)=>{
 put(L1,c);
 const tp=L1.mk.getTooltip(),el=tp&&tp.getElement();if(!el)return;
 if(!k)L1.w=el.offsetWidth;
 const r=box(el.getBoundingClientRect());r.l-=3;r.t-=3;r.r+=3;r.b+=3;
 const out=Math.max(0,4-r.l)+Math.max(0,r.r-(M.width-4))+Math.max(0,4-r.t)+Math.max(0,r.b-(M.height-4));
-const sc=routeIn(r)*3+placed.reduce((a,q)=>a+ov(r,q),0)/12+out*8+k*1.5;
+// 札が、自分の点よりほかの札の点に近いと、どの点の札か取り違える。そうなる置き方は強く避ける（札がほかの点に重なるのはさらに避ける）
+const dR=p=>Math.hypot(Math.max(r.l-p.x,0,p.x-r.r),Math.max(r.t-p.y,0,p.y-r.b)),dOwn=dR(own);
+let wrong=0;for(const o of others){const d=dR(o);if(d<=4)wrong+=600;else if(d<dOwn-2)wrong+=400}
+const sc=routeIn(r)*3+placed.reduce((a,q)=>a+ov(r,q),0)/12+out*8+k*1.5+wrong;
 if(sc<bs){bs=sc;best=c;br=r}
 });
 if(best){put(L1,best);placed.push(br)}
@@ -675,7 +702,7 @@ drawMeetings(nav.on?clock()-nav.tp/60:st.depart);
 
 /* ---------- 計画の画面 ---------- */
 function render(){
-$('#dep').value=fmt2(st.depart);$('#dl').value=fmt2(st.deadline);$('#tunnelRule').value=st.tunnel;
+$('#dep').value=fmt2(st.depart);$('#dl').value=fmt2(st.deadline);$('#toll').checked=st.toll!==false;$('#tunnelRule').value=st.tunnel;
 {const n=$('#dlNote'),late=routes.length&&st.depart+Tfast/60>st.deadline+.5,al=allowMin();
 n.className='hint'+(late?' err':'');
 n.textContent=!routes.length?'その時刻に間に合う道の中から、通信の良い道を探します。'
@@ -687,11 +714,10 @@ n.textContent=!routes.length?'その時刻に間に合う道の中から、通�
 // パソコン：「立ち寄らずに通るだけの点」として9か所渡す。Googleマップで道を手で引っぱったときにできるリンクと同じ書き方（公式の説明には無い書き方）。
 //           立ち寄り先にならないので、Googleの出す所要時間が「この道をそのまま走った時間」になる
 // スマホ：Googleマップのアプリで開くことが多いので、公式の書き方のまま「立ち寄り先」として3か所（Google側の上限）渡す
-{const A=routes[sel],mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),n=mob?3:9,wp=[],enc=encodeURIComponent;
-if(A&&A.D>2000)for(let k=1;k<=n;k++){const d=A.D*k/(n+1);let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll)}
+{const A=routes[sel],mob=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent),wp=[],enc=encodeURIComponent;
+if(A&&A.D>2000&&!mob)for(let k=1;k<=9;k++){const d=A.D*k/10;let i=0;while(i<A.P.length-1&&A.P[i].d<d)i++;wp.push(A.P[i].ll)}
 const org=st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from,k=wp.length;
-$('#gmap').href=mob||!k
-?`https://www.google.com/maps/dir/?api=1&origin=${enc(org)}&destination=${enc(st.to)}&travelmode=driving`+(k?'&waypoints='+enc(wp.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|')):'')
+$('#gmap').href=mob||!k?phoneUrl(A)
 :`https://www.google.com/maps/dir/${enc(org)}/${enc(st.to)}/data=!4m${5*k+4}!4m${5*k+3}!1m${5*k}`+wp.map(p=>`!3m4!1m2!1d${p[1].toFixed(5)}!2d${p[0].toFixed(5)}!3s0x0:0x0`).join('')+'!1m0!3e0';}
 $('#mtSum').innerHTML=st.meetings.length?[...st.meetings].sort((a,b)=>a.s-b.s).map(m=>`<li><span class="t">${fmt(m.s)}–${fmt(m.e)}</span><span>${esc(m.n)}</span>${prTag(m)}</li>`).join(''):'<li class="none">会議は入っていません</li>';
 $('#actions').hidden=!routes.length;
@@ -900,23 +926,62 @@ $('#mts').innerHTML=st.meetings.map((m,i)=>`<div class="row" data-i="${i}"><inpu
 }
 const dataNote=()=>meta&&meta.quarter?'':'（通信の実測データはまだ入っていません）';
 let gFactor=1,gRows=null;   // gRows：道ごとに調べられなかったときに使う、出発時刻ごとの比（全体の真ん中の値）
-// 出発を前後にずらしたとき、混雑で所要時間がどう変わるかをGoogleで調べる（おすすめの出発時刻を出すため）
-async function depTimes(a,b,id){
-const base=st.depart,offs=[-20,-15,-10,-5,5,10,15],gs=all.filter(A=>A.R.google);if(!gs.length)return;
-const rows=[];
-for(const o of offs){
-let r=null;try{r=await GG.times(a,b,base+o)}catch(e){}
-if(id!==gen)return;
-if(!r||!r.length)continue;
-const ratios=[];
-for(const A of gs){const x=r.find(x=>Math.abs(x.D-A.R.distance)<=A.R.distance*.015);if(x&&A.R.duration>0){const v=x.T/A.R.duration;ratios.push(v);(A._tf||(A._tf=[])).push([base+o,v])}}
-if(ratios.length){ratios.sort((x,y)=>x-y);rows.push([base+o,ratios[ratios.length>>1]])}
+// 最後の段階：自分で探して選んだ候補だけを、Googleの混雑予測で確かめる（Googleを使うのはここだけ）。
+// 候補の道の上に通過点を置いてGoogleに走らせ、混雑を入れた所要時間をもらう。道の形は自分の探した道のまま、時間だけを直す
+const viaOf=(A,n)=>{const P=A.P,D=A.D,out=[];for(let k=1;k<=n;k++){const d=D*k/(n+1);let i=0;while(i<P.length-1&&P[i].d<d)i++;const p=P[Math.max(0,i-1)],q=P[Math.min(P.length-1,i+1)];
+out.push({ll:P[i].ll,h:Math.round((Math.atan2((q.ll[1]-p.ll[1])*Math.cos(p.ll[0]*Math.PI/180),q.ll[0]-p.ll[0])*180/Math.PI+360)%360)})}return out};
+const scaleA=(A,r)=>{if(!(r>0)||r===1)return;for(const p of A.P)p.t*=r;A.T*=r};
+async function googleFinish(a,b,id){
+if(gTried)await gTried;
+if(!GG.active||!routes.length)return 0;
+status('最後に、選んだ候補の所要時間をGoogleの混雑予測で確かめています…');
+const list=routes.slice(0,4),ratios=[];let n=0;
+for(const A of list){
+let r=null;try{r=await GG.times(a,b,st.depart,viaOf(A,9),st.toll===false)}catch(e){r=null}
+if(id!==gen)return 0;
+const x=r&&r[0];
+if(x&&x.T>0&&Math.abs(x.D-A.D)<=A.D*.08+500){const v=x.T/A.T;scaleA(A,v);A.g=true;ratios.push(v);n++}
 }
-if(!rows.length)return;
-gRows=[...new Map([...rows,[base,1]])].sort((x,y)=>x[0]-y[0]);
-for(const A of all){const own=A._tf||[],m=new Map(rows);for(const [d,v] of own)m.set(d,v);m.set(base,1);A.tf=[...m].sort((x,y)=>x[0]-y[0]);delete A._tf}
-if(nav.on)return;
-render();
+if(!n)return 0;
+ratios.sort((x,y)=>x-y);gFactor=ratios[ratios.length>>1];
+for(const A of all)if(!A.g)scaleA(A,gFactor);           // 確かめていない候補は、確かめた候補の真ん中の比で直す
+// 出発を前後にずらしたときの混雑の違い：いちばん速い候補で調べ、ほかの候補にも同じ比を使う
+const F=list.reduce((m,A)=>A.T<m.T?A:m,list[0]),vs=viaOf(F,9),base=st.depart,rows=[[base,1]];
+for(const o of[-20,-10,10,20]){
+let r=null;try{r=await GG.times(a,b,base+o,vs,st.toll===false)}catch(e){r=null}
+if(id!==gen)return 0;
+const x=r&&r[0];if(x&&x.T>0&&Math.abs(x.D-F.D)<=F.D*.08+500)rows.push([base+o,x.T/F.T]);
+}
+gRows=rows.length>1?rows.sort((x,y)=>x[0]-y[0]):null;
+for(const A of all)A.tf=gRows;
+const keep=userPicked||nav.on?routes[sel]:null;
+pickRoutes(keep);if(nav.on){drawMap();renderNav()}else render();
+return n;
+}
+// スマホのGoogleマップに渡す点（3か所まで）。Googleがふつうに選びそうな道（道順サービスが最初に返した最速の道）と、
+// 選んでいる道が分かれているところを探し、分かれている区間の長い順に3つ、その真ん中に点を置く。分かれていなければ点は置かない
+function phoneWps(A){
+const F=all[0];if(!A||!F||A===F||A.D<2000)return[];
+const g=gridOf(F,200),near=ll=>{const [a,b]=cell(ll,200);for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)if(g.has((a+i)+','+(b+j)))return true;return false};
+const runs=[];let cur=null;
+for(let i=0;i<A.P.length;i++){const off=!near(A.P[i].ll);if(off){if(!cur)cur={i0:i,i1:i};else cur.i1=i}else if(cur){runs.push(cur);cur=null}}
+if(cur)runs.push(cur);
+return runs.map(r=>Object.assign(r,{len:A.P[r.i1].d-A.P[r.i0].d})).filter(r=>r.len>=300).sort((x,y)=>y.len-x.len).slice(0,3)
+.map(r=>{const m=(A.P[r.i0].d+A.P[r.i1].d)/2;let i=r.i0;while(i<r.i1&&A.P[i].d<m)i++;return{ll:A.P[i].ll,d:A.P[i].d}}).sort((x,y)=>x.d-y.d).map(w=>w.ll);
+}
+// スマホのGoogleマップで開くリンク（公式の書き方。アプリで開ける）
+function phoneUrl(A){
+const enc=encodeURIComponent,org=st.from==='現在地'&&st.fromLL?st.fromLL.join(','):st.from,wp=phoneWps(A);
+return`https://www.google.com/maps/dir/?api=1&origin=${enc(org)}&destination=${enc(st.to)}&travelmode=driving`+(wp.length?'&waypoints='+enc(wp.map(p=>p[0].toFixed(5)+','+p[1].toFixed(5)).join('|')):'');
+}
+// QRコード：運転する人のスマホのカメラで読むと、Googleマップでこのルートが開く
+function showQR(){
+const A=routes[sel];if(!A||!window.qrcode)return;
+const url=phoneUrl(A),q=qrcode(0,'M');q.addData(url);q.make();
+$('#qrBox').innerHTML=q.createSvgTag({cellSize:6,margin:3,scalable:true});
+const svg=$('#qrBox svg');if(svg){svg.setAttribute('role','img');svg.setAttribute('aria-label','Googleマップで'+rname(sel)+'を開くQRコード')}
+$('#qrRoute').textContent=`${rname(sel)}　${st.from} → ${st.to}`;
+const d=$('#qr');if(d.showModal)d.showModal();else d.setAttribute('open','');
 }
 async function run(){
 const id=++gen,go=$('#go');go.disabled=true;userPicked=false;
@@ -927,13 +992,8 @@ if(st.from==='現在地')a=st.fromLL||(st.fromLL=await getPos());
 else{const cached=geoCache[st.from];a=await geocode(st.from);if(!cached&&!geoCache[st.to])await sleep(1100)}
 const b=await geocode(st.to);
 status('道順を調べています…');
-let rs=null;
-if(gTried)await gTried;            // 開いた直後は、Googleの地図の読み込みを待ってから決める
-if(GG.active){try{rs=await GG.routes(a,b,st.depart,true);if(rs&&!rs.length)rs=null}catch(e){rs=null}}
 gFactor=1;gRows=null;
-if(rs){const fs=rs.map(r=>r.traffic).sort((x,y)=>x-y);gFactor=fs[fs.length>>1]||1}
-else rs=await osrm([a,b],3);
-const viaG=!!rs[0].google;
+const rs=await osrm([a,b],3);
 if(id!==gen)return;
 dest=b;estCache.clear();
 if(st.from!=='現在地')remember(st.from,a);remember(st.to,b);
@@ -945,7 +1005,6 @@ map.fitBounds(bb,fo);
 setTimeout(()=>{if(id===gen&&!nav.on&&!map.getBounds().contains(bb))map.fitBounds(bb,Object.assign({animate:false},fo))},700)}
 render();
 go.disabled=false;
-if(viaG)depTimes(a,b,id);
 const nb=all.length,hasRoads=!!(router&&await router.init()),kept=()=>userPicked||nav.on?routes[sel]:null;
 const show=()=>{pickRoutes(kept());if(nav.on){drawMap();renderNav()}else render()};
 let tuns=null,nd=0,own=hasRoads,skipped=false;
@@ -954,7 +1013,7 @@ const exact=hasRoads&&(router.stats().index.v||1)>=2;
 if(exact){tuns=await findTunnels(all);if(id!==gen)return;if(tuns){applyTunnels(all,tuns);show()}}
 const fast=all.reduce((m,A)=>A.T<m.T?A:m,all[0]);
 const pf=planOf(fast,st.depart);
-if(exact&&!pf.stall&&pf.cost<3)skipped=true;
+if(exact&&!pf.stall&&pf.cost<1)skipped=true;
 else{
 nd=hasRoads?await ownRoutes(a,b,id):-1;
 if(id!==gen)return;
@@ -967,12 +1026,14 @@ tuns=await findTunnels(all);
 if(id!==gen)return;
 if(tuns){applyTunnels(all,tuns);show()}
 }
+const viaG=await googleFinish(a,b,id);if(id!==gen)return;
 const n=routes.length;
-const gNote=viaG?'所要時間はGoogleの混雑予測です。':'';
+const gNote=viaG?`最後に、候補${viaG}本の所要時間をGoogleの混雑予測で確かめました。`:'';
 const head=gNote+(skipped?'最速の道で、会議中の通信は安定しそうです。ほかの道順は探していません。'
 :nd>0?`${own?'通信を重さに入れて自分で探した道順':'回り道の候補'}${nd}本を、最速の道と比べました。`+(n>1?`時間が延びるぶん通信がはっきり良くなる道だけを出しています（${n}本）。`:'最速の道より通信がはっきり良くなる道は無かったので、最速の道だけを出しています。')
 :`最速の道のほかに、比べられる道順は見つかりませんでした。`);
-status(head+(tuns?`${rname(sel)}の途中にあるトンネル：${tunnelRuns(routes[sel])}か所。`:'トンネルの情報は取得できませんでした（問い合わせ先が混雑しています）。')+dataNote());
+void head;   // 調べ終わったら、長い説明は出さない。困ったことがあったときだけ短く出す
+status((tuns?'':'トンネルの情報は取れませんでした。')+dataNote().replace(/^（|）$/g,''));$('#status').dataset.done='1';
 }catch(e){if(id===gen)status(e.message||'うまく調べられませんでした。少し待ってからもう一度押してください。',true)}
 go.disabled=false;
 }
@@ -1135,6 +1196,7 @@ const refresh=(keep,again)=>{if(all.length&&!nav.on)pickRoutes(keep?routes[sel]:
 if(again&&!nav.on&&all.length&&$('#go').disabled===false)status('予定を変えました。「ルートを調べる」を押すと、この予定に合わせて道順を探し直します。')};
 $('#dep').addEventListener('change',e=>{if(e.target.value){st.depart=toM(e.target.value);refresh(true,true)}});
 $('#dl').addEventListener('change',e=>{if(e.target.value){st.deadline=toM(e.target.value);st.dlSet=true;refresh(userPicked,true)}});
+$('#toll').addEventListener('change',e=>{st.toll=e.target.checked;save();if(all.length&&!nav.on)status('「ルートを調べる」を押すと、'+(st.toll?'有料道路も使う':'有料道路を使わない')+'道順で探し直します。')});
 $('#tunnelRule').addEventListener('change',e=>{st.tunnel=e.target.value;all.forEach(classify);refresh(true,true)});
 $('#baseMap').addEventListener('click',()=>{setBase('std');save()});
 $('#basePhoto').addEventListener('click',()=>{setBase('photo');save()});
@@ -1263,6 +1325,7 @@ list.addEventListener('click',e=>{const li=e.target.closest('[data-i]');if(li)pi
 setupPlaces($('#from'),$('#acFrom'));setupPlaces($('#to'),$('#acTo'));
 
 // 「使い方」「データについて」は、上のボタンを押したときだけ小さな窓で開く（外側を押すか「閉じる」、Escキーで閉じる）
+$('#qrBtn').addEventListener('click',showQR);
 document.querySelectorAll('[data-open]').forEach(b=>b.addEventListener('click',()=>{const d=$('#'+b.dataset.open);if(d.showModal)d.showModal();else d.setAttribute('open','');d.scrollTop=0}));
 document.querySelectorAll('dialog.sheet').forEach(d=>{
 const shut=()=>d.close?d.close():d.removeAttribute('open');

@@ -121,14 +121,14 @@ return back?out.reverse():out;
 async function search(SA,SB,opt){
 if(!Array.isArray(SA))SA=[SA];if(!Array.isArray(SB))SB=[SB];
 if(!SA.length||!SB.length)return null;
-const lam=opt.lambda||0,dep=opt.depart||0,meet=opt.meetings||[],rule=opt.tunnel||'std',tgt=SB[0].ll,VM=110/3.6;
+const lam=opt.lambda||0,dep=opt.depart||0,meet=opt.meetings||[],rule=opt.tunnel||'std',tgt=SB[0].ll,VM=110/3.6,pen=opt.pen||null;   // pen：すでに見つけた道に重みを足して、別の通り道を探させる
 const ACC=15/3.6;                                // 出発地・目的地と大きな道のあいだは、時速15kmで進むとみなす
 const slack=Math.max(...SB.map(c=>distM(c.ll,tgt)));
 const mult=c=>{let m=.25;for(const x of meet)if(c>=x.s&&c<x.e)m=Math.max(m,10*(({高:3,中:1,低:.4})[x.pr]||(x.imp?3:1)));return m};
 const wf=e=>(e.f&F_TUNNEL)&&rule!=='off'?((rule==='strict'||!fast(e))?1:.3):e.fb+e.fw*.3+e.fn*.2;
 // 道1本ぶんの [かかる秒, 重さ]。信号などの分として、高速道路以外は1本あたり5秒を足す
 // 所要時間は app.js と同じ直し方：一般道は時速32kmを上限に、高速道路・自動車専用道路は時間を0.85倍（Googleマップの「渋滞なし」の時間に合わせた値）
-const cost=(e,frac,el)=>{const t=(fast(e)?e.len*frac/(e.spd/3.6)*EXP_F:e.len*frac/(Math.min(e.spd,GEN_CAP)/3.6))+((e.f&7)===0?0:5*frac);return[t,t+lam*t*wf(e)*mult(dep+(el+t/2)/60)]};
+const cost=(e,frac,el)=>{const t=(fast(e)?e.len*frac/(e.spd/3.6)*EXP_F:e.len*frac/(Math.min(e.spd,GEN_CAP)/3.6))+((e.f&7)===0?0:5*frac);return[t,(t+lam*t*wf(e)*mult(dep+(el+t/2)/60))*(pen&&pen.get(e)||1)]};
 const L=new Map(),heap=new Heap();
 const relax=(u,g,el,prev,ref,src)=>{const l=L.get(u);if(l&&l.g<=g)return;L.set(u,{g,el,prev,ref,src,done:false});heap.push(g+Math.max(0,distM(nodeLL.get(u),tgt)-slack)/VM,u)};
 const goal=new Map(),addGoal=(n,o)=>{if(!goal.has(n))goal.set(n,[]);goal.get(n).push(o)};
@@ -176,7 +176,8 @@ segs.push({e:l.ref.e,s0:0,s1:l.ref.e.len,back:!l.ref.fwd});u=l.prev}
 segs.reverse();
 }
 const pts=[];let D=0;
-for(const s of segs){const g=slice(s.e,s.s0,s.s1,s.back);s.d0=D;D+=s.s1-s.s0;for(const p of g){const q=pts[pts.length-1];if(!q||q[0]!==p[0]||q[1]!==p[1])pts.push(p)}}
+let EL=0;
+for(const s of segs){const g=slice(s.e,s.s0,s.s1,s.back);s.d0=D;D+=s.s1-s.s0;s.t0=EL;EL+=cost(s.e,(s.s1-s.s0)/s.e.len,EL)[0];s.t1=EL;for(const p of g){const q=pts[pts.length-1];if(!q||q[0]!==p[0]||q[1]!==p[1])pts.push(p)}}
 const by=new Map();for(const s of segs)if(s.e.name)by.set(s.e.name,(by.get(s.e.name)||0)+s.s1-s.s0);
 return{segs,pts,D,T:best.el,cost:best.g,lambda:lam,noFast:!!opt.noFast,pops,sa,sb,
 key:segs.map(s=>s.e.a+(s.back?'<':'>')+s.e.b+':'+s.e.len).join('|'),

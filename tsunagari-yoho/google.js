@@ -117,14 +117,18 @@ const j=await r.json();
 if(!j.routes||!j.routes.length)return[];
 return j.routes.map(toRoute);
 }
-// 出発時刻だけを変えて、所要時間（秒）と距離（m）だけを聞く。道の形は聞かないので答えが小さい
-async function times(a,b,dep){
+// 所要時間（秒）と距離（m）だけを聞く。道の形は聞かないので答えが小さい。
+// vias：この道を通ってほしい点（向きつき。10個まで。10個を超えると高い料金になる）。vias があるときは、その道1本だけを聞く
+async function times(a,b,dep,vias,noToll){
 if(!active||!can('routes'))return null;
 const iso=depISO(dep);if(!iso)return null;
 use('routes');
+const body={origin:{location:{latLng:{latitude:a[0],longitude:a[1]}}},destination:{location:{latLng:{latitude:b[0],longitude:b[1]}}},
+travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',computeAlternativeRoutes:!vias,departureTime:iso,languageCode:'ja',regionCode:'JP'};
+if(noToll)body.routeModifiers={avoidTolls:true};
+if(vias&&vias.length)body.intermediates=vias.slice(0,10).map(v=>({via:true,location:{latLng:{latitude:v.ll[0],longitude:v.ll[1]},heading:v.h}}));
 const r=await fetch('https://routes.googleapis.com/directions/v2:computeRoutes',{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':KEY,'X-Goog-FieldMask':'routes.duration,routes.distanceMeters'},
-body:JSON.stringify({origin:{location:{latLng:{latitude:a[0],longitude:a[1]}}},destination:{location:{latLng:{latitude:b[0],longitude:b[1]}}},
-travelMode:'DRIVE',routingPreference:'TRAFFIC_AWARE',computeAlternativeRoutes:true,departureTime:iso,languageCode:'ja',regionCode:'JP'})});
+body:JSON.stringify(body)});
 if(!r.ok)return null;
 const j=await r.json();
 return(j.routes||[]).map(x=>({T:parseFloat(x.duration)||0,D:x.distanceMeters||0}));
